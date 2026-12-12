@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Runs scripts/integration-test.sh inside a Fedora container with systemd as PID 1 and Docker.
-# Usage: scripts/fedora/run-integration.sh ./hostundo   (a Linux build of hostundo inside the repo)
+# Runs scripts/integration-test.sh inside a container of another Linux distribution, with systemd
+# as PID 1 and Docker. Each distribution is a folder here holding a Dockerfile.
+# Usage: scripts/distro/run-integration.sh fedora ./hostundo   (a static Linux build inside the repo)
 # Needs Docker. The container is privileged and is removed afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-BIN=${1:?usage: run-integration.sh ./path/to/hostundo}
-NAME=hostundo-fedora
+DISTRO=${1:?usage: run-integration.sh DISTRO ./path/to/hostundo}
+BIN=${2:?usage: run-integration.sh DISTRO ./path/to/hostundo}
+[[ $DISTRO =~ ^[a-z0-9-]+$ && -f scripts/distro/$DISTRO/Dockerfile ]] || { echo "no scripts/distro/$DISTRO/Dockerfile"; exit 2; }
+NAME=hostundo-$DISTRO
 
-docker build -q -t "$NAME" scripts/fedora >/dev/null
+docker build -q -t "$NAME" "scripts/distro/$DISTRO" >/dev/null
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm -f "$NAME-docker" "$NAME-containerd" >/dev/null 2>&1 || true; }
 cleanup
 trap cleanup EXIT
@@ -21,7 +24,7 @@ for _ in $(seq 120); do
 	case $state in running | degraded) break ;; esac
 	sleep 1
 done
-echo "Fedora $(docker exec "$NAME" rpm -E %fedora), systemd: $state"
+echo "$(docker exec "$NAME" sh -c '. /etc/os-release; echo "$PRETTY_NAME"'), systemd: $state"
 if ! docker exec "$NAME" systemctl is-active --quiet docker; then
 	docker exec "$NAME" journalctl -u docker --no-pager | tail -30
 	exit 1

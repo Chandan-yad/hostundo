@@ -9,6 +9,6 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: docker
-    directory: /scripts/fedora
+    directories: ["/scripts/distro/*"]
     schedule:
       interval: weekly

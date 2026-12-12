@@ -34,6 +34,10 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: shellcheck
+        run: shellcheck install.sh scripts/*.sh scripts/distro/*.sh
+      - name: install.sh installs the latest release
+        run: sh install.sh && hostundo version
 
   # Breaks and restores a real systemd service, Docker container, config file, mount and package.
   integration:
@@ -49,10 +53,16 @@ jobs:
       - run: go build -o hostundo .
       - run: sudo scripts/integration-test.sh ./hostundo
 
-  # The same test on Fedora (rpm and dnf), in a container with systemd as PID 1 and Docker.
-  integration-fedora:
+  # The same test on other distributions, each in a container with systemd as PID 1 and Docker.
+  # To add one, add a folder with a Dockerfile under scripts/distro and its name here.
+  integration-distro:
     needs: test
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian, fedora, rocky]
+    name: integration (${{ matrix.distro }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,4 +71,6 @@ jobs:
         with:
           go-version: stable
       - run: CGO_ENABLED=0 go build -o hostundo .
-      - run: scripts/fedora/run-integration.sh ./hostundo
+      - run: scripts/distro/run-integration.sh "$DISTRO" ./hostundo
+        env:
+          DISTRO: ${{ matrix.distro }}

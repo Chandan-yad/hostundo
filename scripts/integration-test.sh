@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end test on a real Linux host with systemd and Docker: GitHub's Ubuntu runners (apt) and a
-# Fedora container with systemd (dnf), see .github/workflows/ci.yml.
+# End-to-end test on a real Linux host with systemd and Docker: GitHub's Ubuntu runners (apt), and
+# Debian (apt), Fedora and Rocky Linux (dnf) in containers with systemd, see scripts/distro.
 # It breaks the host the way a careless agent would, then checks that hostundo sees every change,
 # never prints a secret, and puts everything back. It also checks the failure cases a recovery tool
 # must survive: a full disk, a restore that stopped half way, two restores at once, restoring
@@ -16,7 +16,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mentions() { grep -qF -- "$1" <<<"$2"; }
 STORE=/var/lib/hostundo
 SECRET=s3cr3t-value-$$
-PKG=/usr/bin/tree # a small package in both Ubuntu and Fedora; the test removes it and restores it
+PKG=/usr/bin/tree # a small package on every tested distribution; the test removes it and restores it
 if command -v dnf >/dev/null; then
 	pkg_install() { dnf -y -q install "$@"; }
 	pkg_remove() { dnf -y -q remove "$@"; }
