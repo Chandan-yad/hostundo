@@ -196,8 +196,12 @@ UNDO=$(grep -oE '[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-auto-before-restore' <<<"$warn" | 
 [ -n "$UNDO" ] || fail "no snapshot to undo the killed restore with"
 
 echo "== finish the restore, confirming by hand (no SNAP given: automatic snapshots are skipped)"
+set +e
 out=$(echo yes | "$BIN" restore -apply)
+code=$?
+set -e
 echo "$out"
+[ "$code" = 0 ] || fail "finishing the killed restore exited $code"
 mentions "Saved the current state as" "$out" || fail "restore did not save the state it started from"
 [ ! -e "$JOURNAL" ] || fail "a finished restore left its journal"
 [ -z "$("$BIN" list 2>&1 >/dev/null)" ] || fail "a finished restore is still reported as unfinished"
