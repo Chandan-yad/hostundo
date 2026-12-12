@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -199,5 +200,31 @@ func TestApplyStopsWhenInterrupted(t *testing.T) {
 	var out bytes.Buffer
 	if failed := Apply(ctx, &out, env, steps, false); failed != 1 || ran != 1 {
 		t.Fatalf("after Ctrl-C: ran %d steps, failed=%d; want 1 and 1", ran, failed)
+	}
+}
+
+func TestSamePlan(t *testing.T) {
+	changes := []snapshot.Change{
+		{Section: "systemd", Key: "a.service", Kind: snapshot.Changed,
+			Before: snapshot.Item{"enabled": "enabled", "active": "active"}, After: snapshot.Item{"enabled": "disabled", "active": "inactive"}},
+		{Section: "packages", Key: "tree", Kind: snapshot.Removed, Before: snapshot.Item{"version": "2.1", "manager": "apt"}},
+	}
+	env := &Env{Has: func(string) bool { return true }}
+	a, b := Plan(changes, env), Plan(changes, env)
+	if len(a) == 0 || !SamePlan(a, b) {
+		t.Fatalf("planning the same changes twice must give the same plan: %v", a)
+	}
+	if SamePlan(a, Plan(changes[:1], env)) {
+		t.Fatal("a plan with a step less must differ")
+	}
+	c := slices.Clone(b)
+	c[0].Argv = append(slices.Clone(c[0].Argv), "--now")
+	if SamePlan(a, c) {
+		t.Fatal("a different command must differ")
+	}
+	c = slices.Clone(b)
+	c[0].Do = func(*Env) error { return nil }
+	if a[0].Do != nil || SamePlan(a, c) {
+		t.Fatal("a step that acts directly must differ from one that runs a command")
 	}
 }

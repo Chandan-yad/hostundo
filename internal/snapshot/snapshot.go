@@ -24,6 +24,9 @@ type Snapshot struct {
 	FileRoots []string                   `json:"file_roots"`
 	Sections  map[string]map[string]Item `json:"sections"`
 	Warnings  []string                   `json:"warnings,omitempty"`
+	// Checksum is the SHA-256 of the snapshot's JSON with this field empty. Snapshots saved before
+	// it existed have none and are not checked.
+	Checksum string `json:"checksum,omitempty"`
 }
 
 // SecretPrefix marks fields whose values must never be printed (container environment variables).

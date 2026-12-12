@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -201,4 +202,81 @@ func FuzzSecretsNeverPrinted(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestSnapshotChecksumCatchesEditsThatStillParse(t *testing.T) {
+	s := newStore(t)
+	id, err := NewID(time.Now(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := &Snapshot{Version: FormatVersion, ID: id, Host: "h", Created: time.Now().UTC(),
+		Sections: map[string]map[string]Item{"files": {"/etc/a": {"mode": "640"}}}}
+	if err := s.Save(snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Checksum != "" {
+		t.Fatal("Save must not change the caller's snapshot")
+	}
+	got, err := s.Load(snap.ID)
+	if err != nil || got.Checksum == "" || got.Sections["files"]["/etc/a"]["mode"] != "640" {
+		t.Fatalf("round trip: %v %+v", err, got)
+	}
+
+	p := s.path("snapshots", snap.ID+".json")
+	data, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, bytes.Replace(data, []byte(`"640"`), []byte(`"777"`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(snap.ID); err == nil || !strings.Contains(err.Error(), "tampered") {
+		t.Fatalf("an edited snapshot must be refused, got %v", err)
+	}
+
+	// Snapshots saved before checksums existed still load.
+	old := regexp.MustCompile(`,"checksum":"[0-9a-f]{64}"`).ReplaceAll(data, nil)
+	if bytes.Equal(old, data) {
+		t.Fatal("test setup: no checksum found")
+	}
+	if err := os.WriteFile(p, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(snap.ID); err != nil {
+		t.Fatalf("a snapshot without a checksum must load: %v", err)
+	}
+}
+
+func TestRemoveState(t *testing.T) {
+	s := newStore(t)
+	if err := s.WriteState("restore-journal", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // removing a missing one is fine
+		if err := s.RemoveState("restore-journal"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d, err := s.ReadState("restore-journal"); d != nil || err != nil {
+		t.Fatal(d, err)
+	}
+	if s.RemoveState("../snapshots") == nil {
+		t.Fatal("a bad state name must be refused")
+	}
+}
+
+func TestLockRemovesWhatAKilledRunLeftInTmp(t *testing.T) {
+	s := newStore(t)
+	for _, n := range []string{"w-1", "env-2", "s-3"} {
+		if err := os.WriteFile(filepath.Join(s.TempDir(), n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock, err := s.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ents, _ := os.ReadDir(s.TempDir())
+	if len(ents) != 1 || ents[0].Name() != "s-3" {
+		t.Fatalf("want only s-3 (guard writes it without the lock) left, got %v", ents)
+	}
 }

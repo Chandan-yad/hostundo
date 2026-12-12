@@ -102,9 +102,23 @@ Two consequences of letting an agent run `snap`:
 - **One writer at a time.** `snap`, `restore -apply` and `prune` take an exclusive `flock` on the
   store and refuse to start if another one holds it, so a restore never runs against a half-written
   snapshot or a pruned store. `guard` and `diff` only read snapshots, which never change once written.
+- **A killed restore is never silent.** Right before the first step, `restore -apply` writes a
+  journal (`state/restore-journal`: the target, the checkpoint, and its `-only`/`-skip`/`-safe-only`)
+  and deletes it once the run is over. If it is still there, the restore was killed, crashed or cut
+  off by a reboot, and every command but `guard` says so, with the command that finishes it (the
+  same options) and the one that undoes it. Taking the lock also deletes temporary files only a
+  lock holder writes, so a killed restore does not leave a container's secret env file behind.
+- **The plan you confirmed is the plan that runs.** After `yes`, the host is read again and the plan
+  rebuilt; if it differs from the one shown (someone changed the host meanwhile), nothing runs.
+- **Success means the host matches.** After the steps, the host is compared with the snapshot again;
+  every remaining difference is listed, and the exit code is 1 unless nothing differs apart from
+  what `-only`/`-skip` left out.
 - **Nothing is half-saved.** Snapshots and stored files are written to a temporary file and then
   hard-linked into place, so a crash or a full disk leaves either the whole file or none of it. A
-  snapshot whose file contents could not all be stored is not saved.
+  snapshot whose file contents could not all be stored is not saved. Each snapshot carries the
+  SHA-256 of its own JSON, checked on every read, so an edit that still parses is caught too. (This
+  catches corruption and mistakes, not an attacker: anyone who can rewrite the root-only store can
+  also replace the hostundo binary.)
 
 `guard` keeps, per snapshot, the SHA-256 fingerprints of the changes it last saw (in the private
 store), and reports only changes that are not among them. Fingerprints are replaced on every run,

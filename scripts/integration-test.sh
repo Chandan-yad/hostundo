@@ -3,8 +3,9 @@
 # Debian (apt), Fedora and Rocky Linux (dnf) in containers with systemd, see scripts/distro.
 # It breaks the host the way a careless agent would, then checks that hostundo sees every change,
 # never prints a secret, and puts everything back. It also checks the failure cases a recovery tool
-# must survive: a full disk, a restore that stopped half way, two restores at once, restoring
-# twice, undoing a restore, tampered stored content, and deleting old snapshots.
+# must survive: a full disk, a restore that stopped half way, a restore killed with kill -9, the
+# host changing while the plan is on screen, two restores at once, restoring twice, undoing a
+# restore, keeping some changes (-skip), tampered stored content, and deleting old snapshots.
 #
 # Usage: sudo scripts/integration-test.sh ./hostundo
 # Only run it on a throwaway machine: it creates and breaks a service, a container and a mount.
@@ -128,7 +129,13 @@ if mentions "$SECRET" "$out$json$plan$g1$g2$g3"; then
 fi
 
 echo "== restore only the safe steps (a restore that stopped half way)"
-"$BIN" restore -apply -yes -safe-only
+set +e
+partial=$("$BIN" restore -apply -yes -safe-only)
+code=$?
+set -e
+echo "$partial"
+[ "$code" = 1 ] || fail "a restore that leaves differences must exit 1 (got $code)"
+mentions "Not everything is back" "$partial" || fail "the remaining differences were not called out"
 systemctl is-active --quiet hu-demo.service || fail "safe step did not restart the service"
 if docker inspect hu-web >/dev/null 2>&1; then fail "-safe-only ran a review step"; fi
 if [ -e "$PKG" ]; then fail "-safe-only ran a review step (package)"; fi
@@ -146,11 +153,54 @@ wait "$locker" 2>/dev/null || true
 if [ "$code" != 2 ] || ! mentions "another hostundo" "$busy"; then fail "concurrent restore was not refused: $busy"; fi
 if docker inspect hu-web >/dev/null 2>&1; then fail "the refused restore changed the host"; fi
 
-echo "== finish the restore (no SNAP given: the automatic snapshot of the last restore is skipped)"
-out=$("$BIN" restore -apply -yes)
+echo "== a change made while the plan is on screen stops the restore"
+fifo=$(mktemp -u)
+mkfifo "$fifo"
+"$BIN" restore -apply <"$fifo" >"$fifo.out" 2>&1 &
+pid=$!
+exec 3>"$fifo"
+SECONDS=0
+until grep -q "Type 'yes'" "$fifo.out"; do
+	[ "$SECONDS" -lt 120 ] || fail "restore never asked for confirmation"
+	sleep 0.2
+done
+touch /etc/hu-demo/late.conf
+echo yes >&3
+exec 3>&-
+set +e
+wait "$pid"
+code=$?
+set -e
+cat "$fifo.out"
+if [ "$code" != 2 ] || ! mentions "changed while the plan was on screen" "$(cat "$fifo.out")"; then
+	fail "a stale plan was run (exit $code)"
+fi
+[ -e /etc/hu-demo/late.conf ] || fail "the stale plan changed the host"
+if docker inspect hu-web >/dev/null 2>&1; then fail "the stale plan changed the host"; fi
+rm -f "$fifo" "$fifo.out" /etc/hu-demo/late.conf
+
+echo "== a restore killed half way (kill -9) is reported, and running it again finishes it"
+JOURNAL=$STORE/state/restore-journal
+setsid "$BIN" restore -apply -yes >/dev/null 2>&1 &
+pid=$!
+SECONDS=0
+until [ -e "$JOURNAL" ]; do [ "$SECONDS" -lt 120 ] || fail "restore never started"; done
+kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid"
+wait "$pid" 2>/dev/null || true
+warn=$("$BIN" list 2>&1 >/dev/null)
+echo "$warn"
+mentions "did not finish" "$warn" || fail "the killed restore was not reported"
+mentions "restore -apply $SNAP" "$warn" || fail "no command to finish the killed restore"
+# The state from before the killed restore, which "undo the restore" below goes back to.
+UNDO=$(grep -oE '[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-auto-before-restore' <<<"$warn" | head -1)
+[ -n "$UNDO" ] || fail "no snapshot to undo the killed restore with"
+
+echo "== finish the restore, confirming by hand (no SNAP given: automatic snapshots are skipped)"
+out=$(echo yes | "$BIN" restore -apply)
 echo "$out"
-UNDO=$(grep -oE '[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-auto-before-restore' <<<"$out" | head -1)
-[ -n "$UNDO" ] || fail "restore did not save the state it started from"
+mentions "Saved the current state as" "$out" || fail "restore did not save the state it started from"
+[ ! -e "$JOURNAL" ] || fail "a finished restore left its journal"
+[ -z "$("$BIN" list 2>&1 >/dev/null)" ] || fail "a finished restore is still reported as unfinished"
 
 check_restored() {
 	systemctl is-enabled --quiet hu-demo.service || fail "service not enabled again"
@@ -194,6 +244,14 @@ if docker inspect hu-web >/dev/null 2>&1; then fail "undoing the restore did not
 if mountpoint -q /mnt/hu-data; then fail "undoing the restore did not unmount again"; fi
 [ -e /etc/hu-demo/agent-leftover.conf ] || fail "undoing the restore did not bring back the leftover file"
 if [ -e "$PKG" ]; then fail "undoing the restore did not remove the package again"; fi
+
+echo "== -skip keeps a change (say, one an administrator made on purpose) and restores the rest"
+# Its published port stays gone too, so that is kept as well; then nothing else differs (exit 0).
+kept=$("$BIN" restore -apply -yes -skip docker:hu-web -skip ports "$SNAP")
+echo "$kept"
+mentions "Left as they are, as asked (-only/-skip)" "$kept" || fail "-skip did not report what it kept"
+if docker inspect hu-web >/dev/null 2>&1; then fail "-skip restored the container anyway"; fi
+mountpoint -q /mnt/hu-data || fail "-skip did not restore the rest"
 "$BIN" restore -apply -yes "$SNAP"
 check_restored
 

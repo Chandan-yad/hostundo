@@ -129,7 +129,14 @@ func (s *Store) Save(snap *Snapshot) error {
 	if !ValidID(snap.ID) {
 		return fmt.Errorf("invalid snapshot id %q", snap.ID)
 	}
-	data, err := json.Marshal(snap)
+	c := *snap
+	c.Checksum = ""
+	sum, err := checksum(&c)
+	if err != nil {
+		return err
+	}
+	c.Checksum = sum
+	data, err := json.Marshal(&c)
 	if err != nil {
 		return err
 	}
@@ -163,7 +170,24 @@ func (s *Store) Load(id string) (*Snapshot, error) {
 	if snap.Version != FormatVersion || snap.ID != id {
 		return nil, fmt.Errorf("snapshot %s: unsupported version %d or mismatched id", id, snap.Version)
 	}
+	if want := snap.Checksum; want != "" {
+		snap.Checksum = ""
+		if got, err := checksum(&snap); err != nil || got != want {
+			return nil, fmt.Errorf("snapshot %s is corrupted or was tampered with (checksum mismatch)", id)
+		}
+		snap.Checksum = want
+	}
 	return &snap, nil
+}
+
+// checksum hashes a snapshot's JSON. encoding/json sorts map keys, so equal snapshots hash equally.
+func checksum(snap *Snapshot) (string, error) {
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:]), nil
 }
 
 // readPrivate reads a store file and refuses it if it is a symlink, is not owned by us, or is
@@ -231,6 +255,15 @@ func (s *Store) Lock() (func(), error) {
 		}
 		return nil, err
 	}
+	// Only lock holders write w-* (snapshots, blobs) and env-* (container secrets for a restore),
+	// so any left now are from a run that was killed: remove them, secrets first of all.
+	if ents, err := os.ReadDir(s.TempDir()); err == nil {
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), "w-") || strings.HasPrefix(e.Name(), "env-") {
+				_ = os.Remove(filepath.Join(s.TempDir(), e.Name()))
+			}
+		}
+	}
 	return func() { f.Close() }, nil
 }
 
@@ -267,6 +300,17 @@ func (s *Store) WriteState(name string, data []byte) error {
 		return err
 	}
 	return os.Rename(f.Name(), s.path("state", name))
+}
+
+// RemoveState deletes a state file. A missing one is not an error.
+func (s *Store) RemoveState(name string) error {
+	if !stateRE.MatchString(name) {
+		return fmt.Errorf("invalid state name %q", name)
+	}
+	if err := os.Remove(s.path("state", name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Prune deletes snapshot drop (see PruneSet) and then every stored file content that no remaining

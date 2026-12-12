@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Chandan-yad/hostundo/internal/snapshot"
@@ -45,16 +46,17 @@ func (s Step) Command() string {
 			parts[i] = fmt.Sprintf("<private env file: %d variables, values hidden>", len(s.EnvFile))
 			continue
 		}
-		parts[i] = shellQuote(snapshot.Clean(a))
+		parts[i] = ShellQuote(snapshot.Clean(a))
 	}
 	cmd := strings.Join(parts, " ")
 	if s.Dir != "" {
-		cmd = "(cd " + shellQuote(snapshot.Clean(s.Dir)) + " && " + cmd + ")"
+		cmd = "(cd " + ShellQuote(snapshot.Clean(s.Dir)) + " && " + cmd + ")"
 	}
 	return cmd
 }
 
-func shellQuote(s string) string {
+// ShellQuote quotes s for a POSIX shell when it holds anything but plain characters.
+func ShellQuote(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
 		return s
 	}
@@ -78,6 +80,15 @@ func PrintPlan(w io.Writer, steps []Step) {
 		n[s.Risk]++
 	}
 	fmt.Fprintf(w, "\n%d safe, %d review, %d manual (manual steps are never run)\n", n[Safe], n[Review], n[Manual])
+}
+
+// SamePlan reports whether two plans would run the same steps.
+func SamePlan(a, b []Step) bool {
+	return slices.EqualFunc(a, b, func(x, y Step) bool {
+		return x.Section == y.Section && x.Key == y.Key && x.Risk == y.Risk && x.Desc == y.Desc && x.Dir == y.Dir &&
+			slices.Equal(x.Argv, y.Argv) && slices.Equal(x.ExtraEnv, y.ExtraEnv) && slices.Equal(x.EnvFile, y.EnvFile) &&
+			(x.Do == nil) == (y.Do == nil)
+	})
 }
 
 // Apply runs the steps in order and returns how many failed. Manual steps are skipped, and so

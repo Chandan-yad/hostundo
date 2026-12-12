@@ -104,11 +104,15 @@ Rocky Linux (dnf), not just promised:
 |---|---|---|
 | The disk fills up while taking a snapshot | The snapshot fails with exit 2 and nothing half-written is kept | [end-to-end](scripts/integration-test.sh) |
 | A restore stops half way (Ctrl-C, crash, `-safe-only`) | Every run plans from the live state again, so running `restore -apply` again finishes the job | end-to-end |
+| A restore is killed (`kill -9`, power loss, reboot) | Every later command warns that it did not finish and prints the exact commands to finish it or undo it; secret files it left behind are deleted | end-to-end (killed mid-restore) |
+| The host changes while the plan is on screen | After you type `yes` the host is read again, and if the plan is no longer the same nothing is run | end-to-end |
+| Some changes were made on purpose (say, by an admin) | `-skip SECTION[:KEY]` leaves them, `-only` restores just what you name; the suggested commands keep your `-skip` | end-to-end, [unit](main_test.go) |
+| A restore leaves something different (a failed, manual or skipped step) | It lists every remaining difference and exits 1, not 0 | end-to-end |
 | A restore makes things worse | `restore -apply` first saves the current state as `…-auto-before-restore`; `restore -apply` with that snapshot undoes the restore | end-to-end |
 | Two restores (or a restore and a snapshot) run at once | The second one is refused at once and changes nothing | end-to-end, [unit](internal/snapshot/store_more_test.go) |
 | You restore twice | The second plan has nothing left to do | end-to-end |
 | A stored copy of a file is corrupted or tampered with | Its SHA-256 is checked on every read; the step fails and the bad content is never written | end-to-end, unit |
-| A snapshot file is corrupted | It is refused, and `prune` deletes nothing rather than guess | unit |
+| A snapshot file is corrupted or edited, even into valid JSON | Its checksum and format are checked on every read, so it is refused, and `prune` deletes nothing rather than guess | unit |
 | A file name or container name holds terminal escape codes | They are shown escaped | [fuzzed](internal/snapshot/store_more_test.go) |
 | A secret could leak into `diff`, `-json`, `guard` or the plan | It never does, for any input the fuzzer finds | fuzzed, end-to-end |
 | `systemctl`, `docker`, `/proc` print something unexpected | The parsers never crash | [fuzzed](internal/collect/fuzz_test.go) |
@@ -149,7 +153,8 @@ Or build it (Go 1.24 or newer): `go install github.com/Chandan-yad/hostundo@late
 | `sudo hostundo list` | List snapshots, oldest first. |
 | `sudo hostundo diff [-json] [SNAP [SNAP2]]` | What changed since `SNAP`, or between two snapshots. Exits 0 when nothing changed, 1 when something did, 2 on error. |
 | `sudo hostundo restore [SNAP]` | Print the undo plan. Changes nothing. |
-| `sudo hostundo restore -apply [-yes] [-safe-only] [SNAP]` | Save the current state as a checkpoint, run the plan after you confirm, then show what still differs. |
+| `sudo hostundo restore -apply [-yes] [-safe-only] [SNAP]` | Save the current state as a checkpoint, run the plan after you confirm, then show what still differs. Exits 0 when the host matches `SNAP`, 1 when something still differs or a step failed, 2 when an error stopped it before it changed anything. |
+| `… restore … -skip SECTION[:KEY]` / `-only SECTION[:KEY]` | Leave some changes as they are, or undo only some. Repeatable. A `KEY` ending in `/` takes a whole directory: `-skip files:/etc/nginx/`, `-skip docker:web`, `-only packages`. |
 | `sudo hostundo guard` | For agent hooks: report changes since the newest snapshot that were not reported before (exit 2), or stay quiet (exit 0). |
 | `sudo hostundo prune -keep N [-yes]` | Keep the newest `N` snapshots you took (and the checkpoints after them); delete the rest and the stored files only they needed. |
 
@@ -258,6 +263,15 @@ The full threat model, including what hostundo does **not** protect against, is 
 
 ## Limits
 
+- **It sees what changed, not who changed it.** hostundo compares two moments, so anything that
+  changed in between shows up, whether an agent, an administrator or a package update did it. To
+  narrow it down: take the snapshot right before the agent starts (the `SessionStart` hook above);
+  run `guard` after every agent command, so each change is reported right after the command that
+  most likely made it; and `-skip` what you know was done on purpose.
+- **Restore order is fixed, not a dependency graph.** Files go first (unit files, fstab, configs),
+  then mounts, packages, services and containers, because each of those usually needs the ones
+  before it. Dependencies inside a section (a service that needs another service) are not worked
+  out; the plan shows the order before anything runs.
 - Data is not versioned: a dropped database or a deleted volume is reported, not brought back. Use
   disk snapshots (LVM, btrfs, ZFS, EBS) for data.
 - A snapshot is taken section by section over a few seconds, not in one instant. Take it when
