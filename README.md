@@ -270,9 +270,13 @@ The full threat model, including what hostundo does **not** protect against, is 
 
 ## Contributing
 
-Each kind of state is one file in [`internal/collect`](internal/collect). Firewall rules, Podman,
-Kubernetes objects, `sysctl`, routes and user crontabs are all waiting for someone. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md).
+New contributors are very welcome. Each kind of state is one file in
+[`internal/collect`](internal/collect), and firewall rules, Podman, Kubernetes objects, `sysctl`,
+routes and kernel modules are all waiting for someone. You can run the whole end-to-end test with
+only Docker, on Linux or macOS.
+
+Start with a [good first issue](https://github.com/Chandan-yad/hostundo/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22)
+and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -3,6 +3,22 @@
 Thanks for helping. hostundo is small on purpose: Go standard library only, one file per kind of
 host state.
 
+## Pick something to work on
+
+Issues labelled [good first issue](https://github.com/Chandan-yad/hostundo/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22)
+are small and explain what to change. Comment on one to say you're taking it and I'll assign it to
+you. If there's no update for two weeks I may give it to someone else, but just say if you need
+more time.
+
+Want to do something that has no issue yet? Open one and ask first, so you don't spend a weekend on
+something I can't merge.
+
+GitHub holds the CI of a first pull request until I approve it, so don't worry if the checks don't
+start right away. Opening a draft pull request early is fine if you want feedback.
+
+Code isn't the only way to help: running the tests on your distribution, fixing the docs and
+writing a clear bug report all count.
+
 ## Get started
 
 ```sh
@@ -52,9 +68,9 @@ type Collector interface {
 3. Add it to `All` in `collect.go`, in restore order.
 4. Add a test with real command output as a fixture.
 
-Ideas waiting for someone: firewall rules (`nft`, `iptables`, `ufw`), user crontabs, Podman
-containers, k3s and Kubernetes objects, `sysctl` values, network interfaces and routes, snap and
-flatpak packages. Look for issues labelled `good first issue`.
+Ideas waiting for someone: firewall rules (`nft`, `iptables`, `ufw`), Podman containers, k3s and
+Kubernetes objects, `sysctl` values, network interfaces and routes, kernel modules, snap and flatpak
+packages. Look for issues labelled `good first issue`.
 
 ## Rules for every change
 
