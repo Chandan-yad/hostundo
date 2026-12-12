@@ -42,18 +42,18 @@ them.
 
 ```
 $ sudo hostundo diff
-Changes since 20261212T171503.120Z-before-agent:
+Changes since 20261212T170922.348Z-before-agent:
 
 docker
   - hu-web  (gone, nginx:alpine)
 
 files
-  ~ /etc/hu-demo/app.conf  mode: 0640 -> 0666; content changed
   + /etc/hu-demo/agent-leftover.conf  (new, file)
+  ~ /etc/hu-demo/app.conf  mode: 0640 -> 0666; content changed
   - /etc/systemd/system/multi-user.target.wants/hu-demo.service  (gone, symlink)
 
 mounts
-  - /mnt/hu-data  (gone, /dev/loop3)
+  - /mnt/hu-data  (gone, /dev/loop0)
 
 ports
   - tcp/0.0.0.0:18080  (gone)
@@ -67,7 +67,7 @@ systemd
 
 ```
 $ sudo hostundo restore
-Undo plan back to 20261212T171503.120Z-before-agent:
+Undo plan back to 20261212T170922.348Z-before-agent:
 
   1. [safe] /etc/hu-demo/app.conf: put back the recorded file
   2. [safe] /etc/systemd/system/multi-user.target.wants/hu-demo.service: put back the recorded symlink
@@ -81,10 +81,15 @@ Undo plan back to 20261212T171503.120Z-before-agent:
   7. [safe] hu-demo.service was running and is now stopped: restart it
        systemctl restart -- hu-demo.service
   8. [review] container hu-web is gone: run it again with its recorded image, env, ports, mounts, network and restart policy (other options such as capabilities or limits are not kept)
-       docker run -d --name hu-web --restart unless-stopped -p 18080:80/tcp --env-file <private env file: 4 variables, values hidden> --entrypoint /docker-entrypoint.sh nginx:alpine nginx -g 'daemon off;'
+       docker run -d --name hu-web --restart unless-stopped --workdir / -p 18080:80/tcp --env-file <private env file: 8 variables, values hidden> --entrypoint /docker-entrypoint.sh nginx:alpine nginx -g 'daemon off;'
 
 5 safe, 3 review, 0 manual (manual steps are never run)
 ```
+
+After `sudo hostundo restore -apply`, the same test checks that the service is enabled and running,
+the container answers on port 18080 with its secret back in its environment, the file has its old
+content and mode, the leftover file is gone, the disk is mounted with its data, and `diff` says
+`No changes.`
 
 The container's secret is in the plan's env file, never on the screen, in the JSON output or in a
 process list.

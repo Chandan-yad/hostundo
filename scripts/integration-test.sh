@@ -33,7 +33,10 @@ mkdir -p /mnt/hu-data
 mount -o loop /var/tmp/hu-disk.img /mnt/hu-data
 echo precious > /mnt/hu-data/file
 
+start=$SECONDS
 "$BIN" snap -label before-agent
+echo "snapshot took $((SECONDS - start))s"
+[ $((SECONDS - start)) -le 30 ] || fail "snapshot took longer than 30 seconds"
 
 echo "== break the host (what the agent in openai/codex#59060 did, in miniature)"
 systemctl disable --now hu-demo.service

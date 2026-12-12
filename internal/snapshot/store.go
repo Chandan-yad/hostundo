@@ -102,8 +102,10 @@ func owner(fi fs.FileInfo) (int, bool) {
 }
 
 // writeOnce writes data to final through a private temp file and a hard link, so a reader never
-// sees a half-written file and an existing file is never replaced.
-func (s *Store) writeOnce(final string, data []byte) error {
+// sees a half-written file and an existing file is never replaced. With durable set it waits for
+// the disk; blobs skip that (thousands of fsyncs made a snapshot take a minute) and are flushed
+// all at once by Save.
+func (s *Store) writeOnce(final string, data []byte, durable bool) error {
 	f, err := os.CreateTemp(s.TempDir(), "w-*")
 	if err != nil {
 		return err
@@ -114,9 +116,11 @@ func (s *Store) writeOnce(final string, data []byte) error {
 		f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+	if durable {
+		if err := f.Sync(); err != nil {
+			f.Close()
+			return err
+		}
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -133,7 +137,8 @@ func (s *Store) Save(snap *Snapshot) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeOnce(s.path("snapshots", snap.ID+".json"), data); err != nil {
+	syscall.Sync() // the blobs this snapshot points to reach the disk before it does
+	if err := s.writeOnce(s.path("snapshots", snap.ID+".json"), data, true); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("snapshot %s already exists", snap.ID)
 		}
@@ -219,7 +224,7 @@ func (s *Store) Latest() (string, error) {
 func (s *Store) PutBlob(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	h := hex.EncodeToString(sum[:])
-	err := s.writeOnce(s.path("blobs", h), data)
+	err := s.writeOnce(s.path("blobs", h), data, false)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
