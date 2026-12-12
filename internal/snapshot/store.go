@@ -1,0 +1,243 @@
+package snapshot
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+)
+
+// DefaultDir is the only store location hostundo uses. It is deliberately not configurable: a
+// flag or environment variable would let "sudo hostundo snap" write root-owned files anywhere.
+const DefaultDir = "/var/lib/hostundo"
+
+// Store keeps snapshots and file contents in a directory only its owner can read.
+type Store struct{ dir string }
+
+var blobRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Open opens the store at dir, creating it if needed, and refuses it unless it is private to the
+// current user and no parent directory can be changed by anyone else.
+func Open(dir string) (*Store, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return nil, fmt.Errorf("store path %q must be absolute and clean", dir)
+	}
+	if err := checkParents(filepath.Dir(dir)); err != nil {
+		return nil, err
+	}
+	s := &Store{dir: dir}
+	for _, d := range []string{dir, s.path("snapshots"), s.path("blobs"), s.path("tmp")} {
+		if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return nil, err
+		}
+		if err := checkPrivateDir(d); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Store) path(parts ...string) string {
+	return filepath.Join(append([]string{s.dir}, parts...)...)
+}
+
+// TempDir is a private directory for short-lived files such as container env files.
+func (s *Store) TempDir() string { return s.path("tmp") }
+
+func checkPrivateDir(d string) error {
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s: not a directory (symlinks are refused)", d)
+	}
+	if uid, ok := owner(fi); !ok || uid != os.Geteuid() {
+		return fmt.Errorf("%s: must be owned by uid %d", d, os.Geteuid())
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("%s: mode %o lets other users in; run: chmod 700 %s", d, fi.Mode().Perm(), d)
+	}
+	return nil
+}
+
+// checkParents walks up from d and refuses any directory that another user could change, which
+// would let them swap the store for one they control.
+func checkParents(d string) error {
+	for {
+		fi, err := os.Stat(d)
+		if err != nil {
+			return err
+		}
+		uid, ok := owner(fi)
+		if !ok || (uid != 0 && uid != os.Geteuid()) {
+			return fmt.Errorf("%s: parent of the store is owned by uid %d", d, uid)
+		}
+		if fi.Mode().Perm()&0o022 != 0 && fi.Mode()&fs.ModeSticky == 0 {
+			return fmt.Errorf("%s: parent of the store is writable by other users", d)
+		}
+		p := filepath.Dir(d)
+		if p == d {
+			return nil
+		}
+		d = p
+	}
+}
+
+func owner(fi fs.FileInfo) (int, bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return int(st.Uid), true
+}
+
+// writeOnce writes data to final through a private temp file and a hard link, so a reader never
+// sees a half-written file and an existing file is never replaced.
+func (s *Store) writeOnce(final string, data []byte) error {
+	f, err := os.CreateTemp(s.TempDir(), "w-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Link(tmp, final)
+}
+
+// Save stores a snapshot. It never overwrites an existing one.
+func (s *Store) Save(snap *Snapshot) error {
+	if !ValidID(snap.ID) {
+		return fmt.Errorf("invalid snapshot id %q", snap.ID)
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	if err := s.writeOnce(s.path("snapshots", snap.ID+".json"), data); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("snapshot %s already exists", snap.ID)
+		}
+		return err
+	}
+	return nil
+}
+
+// Load reads one snapshot by ID.
+func (s *Store) Load(id string) (*Snapshot, error) {
+	if !ValidID(id) {
+		return nil, fmt.Errorf("invalid snapshot id %q (see: hostundo list)", id)
+	}
+	data, err := s.readPrivate(s.path("snapshots", id+".json"))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("no snapshot %s (see: hostundo list)", id)
+		}
+		return nil, err
+	}
+	var snap Snapshot
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&snap); err != nil {
+		return nil, fmt.Errorf("snapshot %s: %w", id, err)
+	}
+	if snap.Version != FormatVersion || snap.ID != id {
+		return nil, fmt.Errorf("snapshot %s: unsupported version %d or mismatched id", id, snap.Version)
+	}
+	return &snap, nil
+}
+
+// readPrivate reads a store file and refuses it if it is a symlink, is not owned by us, or is
+// readable by others.
+func (s *Store) readPrivate(p string) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if uid, ok := owner(fi); !fi.Mode().IsRegular() || !ok || uid != os.Geteuid() || fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s: not a private regular file", p)
+	}
+	var b bytes.Buffer
+	_, err = b.ReadFrom(f)
+	return b.Bytes(), err
+}
+
+// List returns the IDs of all snapshots, oldest first.
+func (s *Store) List() ([]string, error) {
+	ents, err := os.ReadDir(s.path("snapshots"))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range ents {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if ok && ValidID(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// Latest returns the newest snapshot ID.
+func (s *Store) Latest() (string, error) {
+	ids, err := s.List()
+	if err != nil {
+		return "", err
+	}
+	if len(ids) == 0 {
+		return "", errors.New("no snapshots yet: run 'sudo hostundo snap' first")
+	}
+	return ids[len(ids)-1], nil
+}
+
+// PutBlob stores file content under its SHA-256 and returns the hex digest.
+func (s *Store) PutBlob(data []byte) (string, error) {
+	sum := sha256.Sum256(data)
+	h := hex.EncodeToString(sum[:])
+	err := s.writeOnce(s.path("blobs", h), data)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	return h, nil
+}
+
+// GetBlob returns stored content and checks it still matches its digest.
+func (s *Store) GetBlob(h string) ([]byte, error) {
+	if !blobRE.MatchString(h) {
+		return nil, fmt.Errorf("invalid content id %q", h)
+	}
+	data, err := s.readPrivate(s.path("blobs", h))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != h {
+		return nil, fmt.Errorf("stored content %s is corrupted or was tampered with", h)
+	}
+	return data, nil
+}

@@ -1,0 +1,101 @@
+# Design
+
+## The problem
+
+AI coding agents (Claude Code, Codex, Cursor, Gemini CLI) are now run over SSH on real servers.
+When one goes wrong, the damage is rarely in the project's files. In
+[openai/codex#59060](https://github.com/openai/codex/issues/59060) (546 👍) an agent asked to reboot a
+server broke its mounts, its systemd units and its containers, and cost the owner more than $10,000.
+
+The undo tools that exist watch files: agent checkpoints restore edited files, and
+[`try`](https://github.com/binpash/try) runs one command in an overlay filesystem. But `systemctl` asks
+PID 1 over D-Bus, `docker` asks the daemon over a socket, and `mount` changes kernel state. Those
+changes happen outside any file sandbox, so a file-level undo never sees them.
+
+hostundo records what the host *is* (services, containers, mounts, packages, config files, listening
+ports) before the agent starts, shows what changed in plain words afterwards, and builds an undo plan.
+
+## Flow
+
+```
+sudo hostundo snap -label before-agent      # record the host
+... the agent works ...
+sudo hostundo diff                          # what changed, in plain words
+sudo hostundo restore                       # the undo plan (dry run)
+sudo hostundo restore -apply                # run it, then re-check
+```
+
+## Data model
+
+A snapshot is a map of **sections** (one per collector) to **items** (a stable key such as a unit
+name, a container name, a mount point or a path) to **fields** (flat strings). The diff engine is
+generic: an item is added, removed or changed, and a changed item lists the fields that differ.
+
+Each collector lives in one file of `internal/collect` and does two things: `Collect` the live state,
+and turn a change back into `Restore` steps. Adding support for a new kind of state means adding one
+file.
+
+| Section | Source | Key | Undo |
+|---|---|---|---|
+| `files` | `/etc`, `/var/spool/cron` (content kept for files up to 4 MiB) | path | write the saved content back, fix mode and owner |
+| `mounts` | `/proc/self/mountinfo`, real filesystems only | mount point | `mount` / `umount` |
+| `packages` | `dpkg-query` or `rpm` | package | `apt-get` / `dnf` install or remove |
+| `systemd` | `systemctl list-unit-files` and `list-units` | unit | `enable`, `disable`, `mask`, `restart`, `stop` |
+| `docker` | `docker inspect` of every container | container name | `docker start`, `docker compose up`, `docker run` |
+| `docker-volumes` | `docker volume ls` | volume | none: deleted data is reported, never faked |
+| `ports` | `/proc/net/tcp`, `/proc/net/tcp6` | `tcp/addr:port` | none: this is a symptom, the cause is in another section |
+
+Every undo step has a risk level: **safe** (puts back exactly what was there, such as a file or a
+`systemctl enable`), **review** (works most of the time but can have side effects, such as a package
+downgrade or a container re-create), or **manual** (hostundo only explains what to do).
+
+## Threat model
+
+hostundo protects a host from an agent's **mistakes**. It does not protect it from an agent that is
+**trying** to cause harm with root access: such an agent can delete `/var/lib/hostundo` too. Keep a
+copy off the host if that matters to you.
+
+What hostundo guarantees:
+
+1. **Its output never contains secret values.** `diff` and `restore` print that a container's
+   `DB_PASSWORD` changed, never its value, and never print file contents. Showing the output to an AI
+   agent is therefore safe.
+2. **Snapshots are readable by root only.** They hold copies of `/etc/shadow` and container
+   environment variables. The store is `/var/lib/hostundo` (mode `0700`, files `0600`). hostundo
+   refuses to use it if the store or one of its parents is owned by another user or is writable by
+   group or others.
+3. **The store location cannot be chosen.** There is no flag or environment variable for it, so
+   `sudo hostundo snap` cannot be turned into "write a root-owned file anywhere".
+4. **No shell is ever used.** Every command runs as an argument list with a fixed system `PATH`, and
+   every name taken from a snapshot (unit, container, package, mount point) is checked against a
+   strict pattern before it is used.
+5. **Restored files cannot be redirected.** A file is restored only to a path inside the directories
+   that were recorded, never through a symlinked parent directory, from content whose SHA-256 is
+   checked again on read, written to a temporary file and renamed into place.
+6. **Secrets never reach a process list.** A re-created container gets its environment through a
+   temporary `0600` env file that is removed afterwards, never through `-e KEY=value` arguments.
+7. **Nothing runs without being shown first.** `restore` is a dry run unless `-apply` is given, then
+   asks for confirmation unless `-yes` is given. Manual steps are never run.
+
+`snap`, `list` and `diff` write only inside the store and print no secrets, so they are safe to allow
+an agent to run with `sudo` (see the README for a `sudoers` line). `restore -apply` is for humans.
+
+Two consequences of letting an agent run `snap`:
+
+- An agent that snapshots *after* breaking something makes the broken state the newest snapshot.
+  hostundo never deletes or overwrites a snapshot, so the good one is still there: pick it by name
+  from `hostundo list` and pass it to `diff` and `restore`.
+- Each snapshot takes disk space (about 1 MB plus any changed file content), so an agent could fill
+  the disk by calling it in a loop. Allow it in `sudoers` only if you accept that.
+
+## Known limits
+
+- Linux only, and needs root for a full picture.
+- Data is not versioned: a dropped database or a deleted Docker volume is reported, not recovered.
+  Use disk snapshots (LVM, btrfs, ZFS, EBS) for that.
+- Re-creating a container that was not made by Compose copies the common settings (image, env, ports,
+  mounts, network, restart policy, user, entrypoint, command) but not every Docker option, so that step
+  is marked review.
+- Services are compared by enabled state and by running / failed / stopped, so one-shot units that run
+  and exit do not show up as noise.
+- Listening ports in the ephemeral range (32768 and up) are ignored.
