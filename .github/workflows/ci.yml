@@ -22,6 +22,14 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
+      - name: fuzz (secret hiding, terminal escaping and every parser, 10 s each)
+        run: |
+          for t in FuzzClean FuzzSecretsNeverPrinted; do
+            go test ./internal/snapshot -run '^$' -fuzz "^$t\$" -fuzztime 10s
+          done
+          for t in FuzzParseMountinfo FuzzParseProcNet FuzzParseDocker FuzzParseSystemd; do
+            go test ./internal/collect -run '^$' -fuzz "^$t\$" -fuzztime 10s
+          done
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
       - name: govulncheck

@@ -51,6 +51,16 @@ func NewID(t time.Time, label string) (string, error) {
 	return id + "-" + label, nil
 }
 
+// AutoPrefix starts the label of snapshots hostundo takes by itself (before a restore). Users
+// cannot pick such a label, and "the newest snapshot" never means one of these.
+const AutoPrefix = "auto-"
+
+// IsAuto reports whether id names a snapshot hostundo took by itself.
+func IsAuto(id string) bool {
+	_, label, ok := strings.Cut(id, "Z-")
+	return ok && strings.HasPrefix(label, AutoPrefix)
+}
+
 // ValidID reports whether id is a well-formed snapshot ID. IDs become file names, so this is what
 // keeps "../" and friends out of the store.
 func ValidID(id string) bool { return idRE.MatchString(id) }

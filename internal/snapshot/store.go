@@ -35,7 +35,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: dir}
-	for _, d := range []string{dir, s.path("snapshots"), s.path("blobs"), s.path("tmp")} {
+	for _, d := range []string{dir, s.path("snapshots"), s.path("blobs"), s.path("tmp"), s.path("state")} {
 		if err := os.Mkdir(d, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, err
 		}
@@ -203,16 +203,139 @@ func (s *Store) List() ([]string, error) {
 	return ids, nil
 }
 
-// Latest returns the newest snapshot ID.
+// Latest returns the newest snapshot ID a user took (automatic ones are skipped).
 func (s *Store) Latest() (string, error) {
 	ids, err := s.List()
 	if err != nil {
 		return "", err
 	}
-	if len(ids) == 0 {
-		return "", errors.New("no snapshots yet: run 'sudo hostundo snap' first")
+	for i := len(ids) - 1; i >= 0; i-- {
+		if !IsAuto(ids[i]) {
+			return ids[i], nil
+		}
 	}
-	return ids[len(ids)-1], nil
+	return "", errors.New("no snapshots yet: run 'sudo hostundo snap' first")
+}
+
+// Lock takes the store's lock, so two runs that write (snap, restore -apply, prune) never
+// interleave. It fails at once rather than wait. Call the returned function to release it.
+func (s *Store) Lock() (func(), error) {
+	f, err := os.OpenFile(s.path("lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("another hostundo snap, restore or prune is running; try again when it is done")
+		}
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+var stateRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+
+// ReadState returns a small state file hostundo keeps (such as what guard already reported), or
+// nil if it does not exist yet.
+func (s *Store) ReadState(name string) ([]byte, error) {
+	if !stateRE.MatchString(name) {
+		return nil, fmt.Errorf("invalid state name %q", name)
+	}
+	data, err := s.readPrivate(s.path("state", name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// WriteState replaces a state file in one step (temp file, then rename).
+func (s *Store) WriteState(name string, data []byte) error {
+	if !stateRE.MatchString(name) {
+		return fmt.Errorf("invalid state name %q", name)
+	}
+	f, err := os.CreateTemp(s.TempDir(), "s-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), s.path("state", name))
+}
+
+// Prune deletes snapshot drop (see PruneSet) and then every stored file content that no remaining
+// snapshot needs. It refuses to delete anything if a remaining snapshot cannot be read, since it
+// could not tell which contents that one needs. Hold Lock while calling it, or a snapshot being
+// taken could lose contents it just stored.
+func (s *Store) Prune(drop []string) (blobs int, err error) {
+	ids, err := s.List()
+	if err != nil {
+		return 0, err
+	}
+	gone := map[string]bool{}
+	for _, id := range drop {
+		gone[id] = true
+	}
+	used := map[string]bool{}
+	for _, id := range ids {
+		if gone[id] {
+			continue
+		}
+		snap, err := s.Load(id)
+		if err != nil {
+			return 0, fmt.Errorf("nothing deleted: %w", err)
+		}
+		for _, items := range snap.Sections {
+			for _, it := range items {
+				if h := it["sha256"]; h != "" {
+					used[h] = true
+				}
+			}
+		}
+	}
+	for _, id := range drop {
+		if !ValidID(id) {
+			return 0, fmt.Errorf("invalid snapshot id %q", id)
+		}
+		if err := os.Remove(s.path("snapshots", id+".json")); err != nil {
+			return 0, err
+		}
+		_ = os.Remove(s.path("state", "guard-"+id))
+	}
+	ents, err := os.ReadDir(s.path("blobs"))
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range ents {
+		if blobRE.MatchString(e.Name()) && !used[e.Name()] {
+			if err := os.Remove(s.path("blobs", e.Name())); err != nil {
+				return blobs, err
+			}
+			blobs++
+		}
+	}
+	return blobs, nil
+}
+
+// PruneSet returns the snapshots to delete (ids are oldest first) so that the newest keep
+// snapshots a user took remain, together with every automatic one taken after the oldest of them.
+// Automatic snapshots never push out one you took.
+func PruneSet(ids []string, keep int) []string {
+	n := 0
+	for i := len(ids) - 1; i >= 0; i-- {
+		if !IsAuto(ids[i]) {
+			if n++; n == keep {
+				return ids[:i]
+			}
+		}
+	}
+	return nil
 }
 
 // PutBlob stores file content under its SHA-256 and returns the hex digest.

@@ -52,7 +52,8 @@ type Env struct {
 	Sys       string   // sysfs mount, normally /sys
 	FileRoots []string // directories recorded by the files collector
 	Store     *snapshot.Store
-	SaveBlobs bool // store file contents (true for snap, false when only comparing)
+	SaveBlobs bool  // store file contents (true for snap, false when only comparing)
+	StoreErr  error // first failure to store a file's content: the snapshot must then not be saved
 }
 
 // HostEnv returns an Env for the real host.

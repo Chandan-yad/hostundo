@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end test on a real Linux host with systemd and Docker (GitHub's Ubuntu runners).
 # It breaks the host the way a careless agent would, then checks that hostundo sees every change,
-# never prints a secret, and puts everything back.
+# never prints a secret, and puts everything back. It also checks the failure cases a recovery tool
+# must survive: a full disk, a restore that stopped half way, two restores at once, restoring
+# twice, undoing a restore, tampered stored content, and deleting old snapshots.
 #
 # Usage: sudo scripts/integration-test.sh ./hostundo
 # Only run it on a throwaway machine: it creates and breaks a service, a container and a mount.
@@ -10,6 +12,8 @@ set -euo pipefail
 BIN=$(realpath "${1:?usage: integration-test.sh path/to/hostundo}")
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
+mentions() { grep -qF -- "$1" <<<"$2"; }
+STORE=/var/lib/hostundo
 SECRET=s3cr3t-value-$$
 
 echo "== set up a service, a container, a config file and a mount"
@@ -33,20 +37,62 @@ mkdir -p /mnt/hu-data
 mount -o loop /var/tmp/hu-disk.img /mnt/hu-data
 echo precious > /mnt/hu-data/file
 
+echo "== a full disk fails the snapshot; nothing half-written is kept"
+mkdir -p "$STORE"
+chmod 700 "$STORE"
+mount -t tmpfs -o size=512k,mode=0700 tmpfs "$STORE"
+set +e
+full=$("$BIN" snap -label full 2>&1)
+code=$?
+set -e
+echo "$full"
+listed=$("$BIN" list)
+leftovers=$(ls -A "$STORE/tmp")
+umount "$STORE"
+[ "$code" = 2 ] || fail "snapshot on a full disk should fail with exit 2 (got $code)"
+mentions "No snapshots yet" "$listed" || fail "a failed snapshot was kept: $listed"
+[ -z "$leftovers" ] || fail "temporary files left after a failed snapshot"
+
 sync # let the setup's Docker pull and mkfs reach the disk, so this times hostundo, not them
 start=$SECONDS
 "$BIN" snap -label before-agent
 echo "snapshot took $((SECONDS - start))s"
 # reading a cold /etc on a CI disk takes 5-20s; this only catches a hang or a gross slowdown
 [ $((SECONDS - start)) -le 60 ] || fail "snapshot took longer than 60 seconds"
+SNAP=$("$BIN" list | awk '/before-agent/ {print $1}')
 
-echo "== break the host (what the agent in openai/codex#59060 did, in miniature)"
+echo "== guard: quiet before any change, then reports each change once"
+set +e
+g0=$("$BIN" guard 2>&1)
+set -e
+if mentions hu- "$g0"; then fail "guard reported a change before anything changed: $g0"; fi
 systemctl disable --now hu-demo.service
+set +e
+g1=$("$BIN" guard 2>&1)
+code=$?
+set -e
+echo "$g1"
+[ "$code" = 2 ] || fail "guard should exit 2 after a change (got $code)"
+mentions hu-demo.service "$g1" || fail "guard did not report the stopped service"
+set +e
+g2=$("$BIN" guard 2>&1)
+set -e
+if mentions hu-demo.service "$g2"; then fail "guard reported the same change twice"; fi
+
+echo "== break the rest of the host (what the agent in openai/codex#59060 did, in miniature)"
 docker rm -f hu-web >/dev/null
 echo "listen 8080; # agent was here" > /etc/hu-demo/app.conf
 chmod 666 /etc/hu-demo/app.conf
 touch /etc/hu-demo/agent-leftover.conf
 umount /mnt/hu-data
+set +e
+g3=$("$BIN" guard 2>&1)
+set -e
+echo "$g3"
+for want in hu-web /etc/hu-demo/app.conf /mnt/hu-data; do
+	mentions "$want" "$g3" || fail "guard did not report $want"
+done
+if mentions hu-demo.service "$g3"; then fail "guard repeated an old change"; fi
 
 echo "== diff"
 set +e
@@ -56,47 +102,103 @@ set -e
 echo "$out"
 [ "$code" = 1 ] || fail "diff should exit 1 when something changed (got $code)"
 for want in hu-demo.service hu-web /etc/hu-demo/app.conf /etc/hu-demo/agent-leftover.conf /mnt/hu-data; do
-	grep -qF -- "$want" <<<"$out" || fail "diff did not mention $want"
+	mentions "$want" "$out" || fail "diff did not mention $want"
 done
 json=$("$BIN" diff -json || true)
 plan=$("$BIN" restore)
 echo "$plan"
-if grep -qF "$SECRET" <<<"$out$json$plan"; then
+if mentions "$SECRET" "$out$json$plan$g1$g2$g3"; then
 	fail "a secret value was printed"
 fi
 
-echo "== restore"
-"$BIN" restore -apply -yes
+echo "== restore only the safe steps (a restore that stopped half way)"
+"$BIN" restore -apply -yes -safe-only
+systemctl is-active --quiet hu-demo.service || fail "safe step did not restart the service"
+if docker inspect hu-web >/dev/null 2>&1; then fail "-safe-only ran a review step"; fi
 
-echo "== check"
-systemctl is-enabled --quiet hu-demo.service || fail "service not enabled again"
-systemctl is-active --quiet hu-demo.service || fail "service not running again"
-[ "$(docker inspect -f '{{.State.Running}}' hu-web)" = true ] || fail "container not running again"
-env_now=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' hu-web)
-grep -qxF "HU_SECRET=$SECRET" <<<"$env_now" || fail "container environment not restored"
-for _ in $(seq 30); do
-	curl -fsS -o /dev/null http://127.0.0.1:18080 && break
-	sleep 1
-done
-curl -fsS -o /dev/null http://127.0.0.1:18080 || fail "container port not published again"
-[ "$(cat /etc/hu-demo/app.conf)" = "listen 80;" ] || fail "file content not restored"
-[ "$(stat -c %a /etc/hu-demo/app.conf)" = 640 ] || fail "file mode not restored"
-[ ! -e /etc/hu-demo/agent-leftover.conf ] || fail "file created by the agent not removed"
-mountpoint -q /mnt/hu-data || fail "mount not restored"
-[ "$(cat /mnt/hu-data/file)" = precious ] || fail "mounted data not readable"
-[ "$(stat -c %a /var/lib/hostundo)" = 700 ] || fail "store is not private"
-if [ -n "$(ls -A /var/lib/hostundo/tmp)" ]; then
-	fail "temporary files (env files) left in the store"
-fi
-
+echo "== a second writer is refused while another one runs"
+flock -o "$STORE/lock" sleep 60 &
+locker=$!
+sleep 1
 set +e
-final=$("$BIN" diff)
+busy=$("$BIN" restore -apply -yes 2>&1)
+code=$?
 set -e
-echo "$final"
-for k in hu-demo.service hu-web /etc/hu-demo /mnt/hu-data; do
-	if grep -qF -- "$k" <<<"$final"; then
-		fail "still differs after restore: $k"
-	fi
-done
+kill "$locker"
+wait "$locker" 2>/dev/null || true
+if [ "$code" != 2 ] || ! mentions "another hostundo" "$busy"; then fail "concurrent restore was not refused: $busy"; fi
+if docker inspect hu-web >/dev/null 2>&1; then fail "the refused restore changed the host"; fi
+
+echo "== finish the restore (no SNAP given: the automatic snapshot of the last restore is skipped)"
+out=$("$BIN" restore -apply -yes)
+echo "$out"
+UNDO=$(grep -oE '[0-9]{8}T[0-9]{6}\.[0-9]{3}Z-auto-before-restore' <<<"$out" | head -1)
+[ -n "$UNDO" ] || fail "restore did not save the state it started from"
+
+check_restored() {
+	systemctl is-enabled --quiet hu-demo.service || fail "service not enabled again"
+	systemctl is-active --quiet hu-demo.service || fail "service not running again"
+	[ "$(docker inspect -f '{{.State.Running}}' hu-web)" = true ] || fail "container not running again"
+	env_now=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' hu-web)
+	grep -qxF "HU_SECRET=$SECRET" <<<"$env_now" || fail "container environment not restored"
+	for _ in $(seq 30); do
+		curl -fsS -o /dev/null http://127.0.0.1:18080 && break
+		sleep 1
+	done
+	curl -fsS -o /dev/null http://127.0.0.1:18080 || fail "container port not published again"
+	[ "$(cat /etc/hu-demo/app.conf)" = "listen 80;" ] || fail "file content not restored"
+	[ "$(stat -c %a /etc/hu-demo/app.conf)" = 640 ] || fail "file mode not restored"
+	[ ! -e /etc/hu-demo/agent-leftover.conf ] || fail "file created by the agent not removed"
+	mountpoint -q /mnt/hu-data || fail "mount not restored"
+	[ "$(cat /mnt/hu-data/file)" = precious ] || fail "mounted data not readable"
+	[ "$(stat -c %a "$STORE")" = 700 ] || fail "store is not private"
+	[ -z "$(ls -A "$STORE/tmp")" ] || fail "temporary files (env files) left in the store"
+	set +e
+	left=$("$BIN" diff "$SNAP")
+	set -e
+	for k in hu-demo.service hu-web /etc/hu-demo /mnt/hu-data; do
+		if mentions "$k" "$left"; then fail "still differs after restore: $k"; fi
+	done
+}
+echo "== check"
+check_restored
+
+echo "== restoring again has nothing left to do"
+again=$("$BIN" restore "$SNAP")
+echo "$again"
+if mentions hu- "$again"; then fail "a second restore would change things again"; fi
+
+echo "== undo the restore itself with the snapshot it saved, then restore again"
+"$BIN" restore -apply -yes "$UNDO"
+if docker inspect hu-web >/dev/null 2>&1; then fail "undoing the restore did not remove the container again"; fi
+if mountpoint -q /mnt/hu-data; then fail "undoing the restore did not unmount again"; fi
+[ -e /etc/hu-demo/agent-leftover.conf ] || fail "undoing the restore did not bring back the leftover file"
+"$BIN" restore -apply -yes "$SNAP"
+check_restored
+
+echo "== tampered stored content is refused, never written to the host"
+blob=$STORE/blobs/$(printf 'listen 80;\n' | sha256sum | cut -d' ' -f1)
+[ -f "$blob" ] || fail "stored content of app.conf not found"
+echo "listen 6666; # tampered" > "$blob"
+echo "listen 9;" > /etc/hu-demo/app.conf
+set +e
+tampered=$("$BIN" restore -apply -yes "$SNAP" 2>&1)
+code=$?
+set -e
+echo "$tampered"
+[ "$code" = 1 ] || fail "restore should report the failed step (got $code)"
+mentions "tampered" "$tampered" || fail "tampering was not explained"
+[ "$(cat /etc/hu-demo/app.conf)" = "listen 9;" ] || fail "tampered content was written to the host"
+
+echo "== prune keeps the newest snapshot you took and only the contents it needs"
+"$BIN" snap -label after-test
+blobs_before=$(find "$STORE/blobs" -type f | wc -l)
+"$BIN" prune -keep 1 -yes
+kept=$("$BIN" list)
+echo "$kept"
+if [ "$(wc -l <<<"$kept")" != 1 ] || ! mentions after-test "$kept"; then fail "prune -keep 1 did not keep exactly the newest snapshot"; fi
+[ "$(find "$STORE/blobs" -type f | wc -l)" -lt "$blobs_before" ] || fail "prune deleted no unneeded content"
+[ ! -e "$blob" ] || fail "prune kept content no snapshot needs"
+"$BIN" restore >/dev/null || fail "the kept snapshot is not usable after prune"
 
 echo "PASS"

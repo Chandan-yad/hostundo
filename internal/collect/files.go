@@ -102,6 +102,9 @@ func hashFile(p string, env *Env) (sum string, saved bool, err error) {
 	if len(data) <= maxSaved {
 		if env.SaveBlobs {
 			sum, err = env.Store.PutBlob(data)
+			if err != nil && env.StoreErr == nil {
+				env.StoreErr = err // a full disk must fail the snapshot, not quietly drop file contents
+			}
 			return sum, err == nil, err
 		}
 		s := sha256.Sum256(data)
