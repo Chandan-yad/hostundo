@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func newStore(t *testing.T) *Store {
@@ -193,4 +194,11 @@ func privateTempDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return d
+}
+
+func TestShortenKeepsWholeCharacters(t *testing.T) {
+	s := shorten(strings.Repeat("⛔", 100))
+	if !utf8.ValidString(s) {
+		t.Fatalf("shorten produced invalid UTF-8: %q", s)
+	}
 }

@@ -1,0 +1,61 @@
+# Contributing
+
+Thanks for helping. hostundo is small on purpose: Go standard library only, one file per kind of
+host state.
+
+## Get started
+
+```sh
+git clone https://github.com/Chandan-yad/hostundo && cd hostundo
+go test ./...          # unit tests run on Linux and macOS, no root needed
+go vet ./...
+```
+
+The end-to-end test breaks and restores a real service, container, file and mount, so run it only
+on a throwaway Linux VM with systemd and Docker (CI runs it on every pull request):
+
+```sh
+go build -o hostundo . && sudo scripts/integration-test.sh ./hostundo
+```
+
+## Add a new kind of state (the best first contribution)
+
+Each collector is one file in `internal/collect` implementing:
+
+```go
+type Collector interface {
+	Name() string
+	Collect(ctx context.Context, env *Env) (map[string]snapshot.Item, error)
+	Restore(changes []snapshot.Change, env *Env) []Step
+}
+```
+
+1. **Collect** returns the live state as `key -> fields`. Pick a stable key (a name, not an ID that
+   changes on every restart) and only fields that matter, so the diff has no noise. Put the parsing
+   in a separate function that takes plain text, so it can be tested with a fixture.
+2. **Restore** turns changes back into steps. Mark each step `Safe` (puts back exactly what was
+   recorded), `Review` (can have side effects) or `Manual` (explain only).
+3. Add it to `All` in `collect.go`, in restore order.
+4. Add a test with real command output as a fixture.
+
+Ideas waiting for someone: firewall rules (`nft`, `iptables`, `ufw`), user crontabs, Podman
+containers, k3s and Kubernetes objects, `sysctl` values, network interfaces and routes, snap and
+flatpak packages. Look for issues labelled `good first issue`.
+
+## Rules for every change
+
+These keep the [security guarantees](docs/design.md#threat-model) true:
+
+- **Never print a secret.** Store secret values under a field starting with `env.`; every output
+  path hides those. Never print file contents.
+- **Never use a shell.** Build commands as argument lists. Check every name that came from the host
+  against a strict pattern before it goes into a command, and put `--` before it when the program
+  supports it.
+- **Never follow a symlink when writing**, and never write outside `FileRoots`.
+- **No new dependencies** without a very good reason: hostundo runs as root.
+- Tests for new parsing and for every new kind of undo step.
+
+## Pull requests
+
+Keep them focused, run `gofmt`, `go vet` and `go test`, and say in the description how you tested
+it. By contributing you agree that your work is licensed under the Apache License 2.0.

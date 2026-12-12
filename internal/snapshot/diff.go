@@ -118,8 +118,8 @@ func Clean(s string) string {
 
 func shorten(s string) string {
 	s = Clean(s)
-	if len(s) > 80 {
-		return s[:77] + "..."
+	if r := []rune(s); len(r) > 80 { // cut whole characters, never half of one
+		return string(r[:77]) + "..."
 	}
 	if s == "" {
 		return "(none)"

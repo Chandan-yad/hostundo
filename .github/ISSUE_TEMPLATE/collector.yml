@@ -1,0 +1,21 @@
+name: New kind of state
+description: Ask hostundo to record and undo something it does not cover yet
+labels: [collector]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should hostundo record?
+      placeholder: "nftables rules, because an agent flushed them and locked me out"
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can it be read and put back?
+      placeholder: "read: nft list ruleset\nrestore: nft -f <saved file>"
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you like to build it?
+      options: ["Yes, with some guidance", "Yes", "No"]

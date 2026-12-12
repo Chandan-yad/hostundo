@@ -187,3 +187,17 @@ func privateTempDir(t *testing.T) string {
 	}
 	return d
 }
+
+func TestApplyStopsWhenInterrupted(t *testing.T) {
+	env, _ := fileEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := 0
+	steps := []Step{
+		{Risk: Safe, Desc: "first", Do: func(*Env) error { ran++; cancel(); return nil }},
+		{Risk: Safe, Desc: "second", Do: func(*Env) error { ran++; return nil }},
+	}
+	var out bytes.Buffer
+	if failed := Apply(ctx, &out, env, steps, false); failed != 1 || ran != 1 {
+		t.Fatalf("after Ctrl-C: ran %d steps, failed=%d; want 1 and 1", ran, failed)
+	}
+}

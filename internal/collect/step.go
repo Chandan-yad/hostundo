@@ -86,6 +86,10 @@ func PrintPlan(w io.Writer, steps []Step) {
 func Apply(ctx context.Context, w io.Writer, env *Env, steps []Step, safeOnly bool) int {
 	failed := 0
 	for i, s := range steps {
+		if ctx.Err() != nil { // Ctrl-C means stop now, not "skip the commands but keep writing files"
+			fmt.Fprintf(w, "Stopped: %d step(s) not run.\n", len(steps)-i)
+			return failed + len(steps) - i
+		}
 		if s.Risk == Manual || (safeOnly && s.Risk == Review) {
 			fmt.Fprintf(w, "%3d. skipped (%s): %s\n", i+1, s.Risk, snapshot.Clean(s.Desc))
 			continue

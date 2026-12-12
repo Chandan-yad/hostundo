@@ -1,0 +1,29 @@
+name: Bug report
+description: hostundo missed a change, reported one that did not happen, or undid something wrongly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problems go to private reporting, not here:** see SECURITY.md.
+        Before pasting output, check it holds nothing private (host names, paths, package lists).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      placeholder: "1. sudo hostundo snap\n2. ...\n3. sudo hostundo diff"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: hostundo version and Linux distribution
+      placeholder: "hostundo v0.1.0, Ubuntu 24.04"
+    validations:
+      required: true
