@@ -39,8 +39,9 @@ sees it. The tools that do cover a whole system roll back everything at once:
 ## What it looks like
 
 This is real output from the [end-to-end test](scripts/integration-test.sh), which CI runs on every
-change on a real Ubuntu machine with systemd and Docker. It sets up a service, a container with a
-secret in its environment, a config file and a mounted disk, breaks all four, and restores them.
+change on a real Ubuntu machine and on Fedora 45 (a [container](scripts/fedora/Dockerfile) with
+systemd as PID 1), both with systemd and Docker. It sets up a service, a container with a secret in
+its environment, a config file, a mounted disk and a package, breaks all five, and restores them.
 
 ```
 $ sudo hostundo diff
@@ -96,7 +97,8 @@ JSON output or in a process list.
 
 ## A recovery tool must not need its own recovery tool
 
-Each of these is checked by CI on every change, on a real machine, not just promised:
+Each of these is checked by CI on every change, on Ubuntu (apt) and Fedora (dnf), not just
+promised:
 
 | What goes wrong | What hostundo does | Proof |
 |---|---|---|
@@ -112,8 +114,8 @@ Each of these is checked by CI on every change, on a real machine, not just prom
 | `systemctl`, `docker`, `/proc` print something unexpected | The parsers never crash | [fuzzed](internal/collect/fuzz_test.go) |
 | A symlink is planted where a file is restored | Restores never follow symlinks or write through a symlinked directory | [unit](internal/collect/files_test.go) |
 
-Not proven yet: Fedora and RHEL (the `dnf` path, [#7](https://github.com/Chandan-yad/hostundo/issues/7)),
-and hosts with many services that depend on each other.
+Not proven yet: Debian, RHEL and Amazon Linux ([#7](https://github.com/Chandan-yad/hostundo/issues/7));
+Fedora runs on Ubuntu's kernel in CI; and hosts with many services that depend on each other.
 
 ## Install
 

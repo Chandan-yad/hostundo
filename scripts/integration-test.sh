@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end test on a real Linux host with systemd and Docker (GitHub's Ubuntu runners).
+# End-to-end test on a real Linux host with systemd and Docker: GitHub's Ubuntu runners (apt) and a
+# Fedora container with systemd (dnf), see .github/workflows/ci.yml.
 # It breaks the host the way a careless agent would, then checks that hostundo sees every change,
 # never prints a secret, and puts everything back. It also checks the failure cases a recovery tool
 # must survive: a full disk, a restore that stopped half way, two restores at once, restoring
@@ -15,8 +16,20 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mentions() { grep -qF -- "$1" <<<"$2"; }
 STORE=/var/lib/hostundo
 SECRET=s3cr3t-value-$$
+PKG=/usr/bin/tree # a small package in both Ubuntu and Fedora; the test removes it and restores it
+if command -v dnf >/dev/null; then
+	pkg_install() { dnf -y -q install "$@"; }
+	pkg_remove() { dnf -y -q remove "$@"; }
+else
+	export DEBIAN_FRONTEND=noninteractive
+	pkg_install() { apt-get -qq update && apt-get -y -qq install "$@"; }
+	pkg_remove() { apt-get -y -qq remove "$@"; }
+fi
+pkg_gone() { grep -qE '^ +- tree[. ]' <<<"$1"; } # rpm keys are name.arch, dpkg keys just the name
 
-echo "== set up a service, a container, a config file and a mount"
+echo "== set up a service, a container, a config file, a mount and a package"
+pkg_install tree >/dev/null
+[ -x "$PKG" ] || fail "could not install the test package"
 cat > /etc/systemd/system/hu-demo.service <<'EOF'
 [Unit]
 Description=hostundo demo service
@@ -85,6 +98,7 @@ echo "listen 8080; # agent was here" > /etc/hu-demo/app.conf
 chmod 666 /etc/hu-demo/app.conf
 touch /etc/hu-demo/agent-leftover.conf
 umount /mnt/hu-data
+pkg_remove tree >/dev/null
 set +e
 g3=$("$BIN" guard 2>&1)
 set -e
@@ -92,6 +106,7 @@ echo "$g3"
 for want in hu-web /etc/hu-demo/app.conf /mnt/hu-data; do
 	mentions "$want" "$g3" || fail "guard did not report $want"
 done
+pkg_gone "$g3" || fail "guard did not report the removed package"
 if mentions hu-demo.service "$g3"; then fail "guard repeated an old change"; fi
 
 echo "== diff"
@@ -104,6 +119,7 @@ echo "$out"
 for want in hu-demo.service hu-web /etc/hu-demo/app.conf /etc/hu-demo/agent-leftover.conf /mnt/hu-data; do
 	mentions "$want" "$out" || fail "diff did not mention $want"
 done
+pkg_gone "$out" || fail "diff did not mention the removed package"
 json=$("$BIN" diff -json || true)
 plan=$("$BIN" restore)
 echo "$plan"
@@ -115,6 +131,7 @@ echo "== restore only the safe steps (a restore that stopped half way)"
 "$BIN" restore -apply -yes -safe-only
 systemctl is-active --quiet hu-demo.service || fail "safe step did not restart the service"
 if docker inspect hu-web >/dev/null 2>&1; then fail "-safe-only ran a review step"; fi
+if [ -e "$PKG" ]; then fail "-safe-only ran a review step (package)"; fi
 
 echo "== a second writer is refused while another one runs"
 flock -o "$STORE/lock" sleep 60 &
@@ -150,6 +167,7 @@ check_restored() {
 	[ "$(stat -c %a /etc/hu-demo/app.conf)" = 640 ] || fail "file mode not restored"
 	[ ! -e /etc/hu-demo/agent-leftover.conf ] || fail "file created by the agent not removed"
 	mountpoint -q /mnt/hu-data || fail "mount not restored"
+	[ -x "$PKG" ] || fail "removed package not installed again"
 	[ "$(cat /mnt/hu-data/file)" = precious ] || fail "mounted data not readable"
 	[ "$(stat -c %a "$STORE")" = 700 ] || fail "store is not private"
 	[ -z "$(ls -A "$STORE/tmp")" ] || fail "temporary files (env files) left in the store"
@@ -166,13 +184,16 @@ check_restored
 echo "== restoring again has nothing left to do"
 again=$("$BIN" restore "$SNAP")
 echo "$again"
-if mentions hu- "$again"; then fail "a second restore would change things again"; fi
+if mentions hu- "$again" || grep -qE '(install|remove) .*tree' <<<"$again"; then
+	fail "a second restore would change things again"
+fi
 
 echo "== undo the restore itself with the snapshot it saved, then restore again"
 "$BIN" restore -apply -yes "$UNDO"
 if docker inspect hu-web >/dev/null 2>&1; then fail "undoing the restore did not remove the container again"; fi
 if mountpoint -q /mnt/hu-data; then fail "undoing the restore did not unmount again"; fi
 [ -e /etc/hu-demo/agent-leftover.conf ] || fail "undoing the restore did not bring back the leftover file"
+if [ -e "$PKG" ]; then fail "undoing the restore did not remove the package again"; fi
 "$BIN" restore -apply -yes "$SNAP"
 check_restored
 

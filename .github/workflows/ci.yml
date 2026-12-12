@@ -35,7 +35,7 @@ jobs:
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
-  # Breaks and restores a real systemd service, Docker container, config file and mount.
+  # Breaks and restores a real systemd service, Docker container, config file, mount and package.
   integration:
     needs: test
     runs-on: ubuntu-latest
@@ -48,3 +48,17 @@ jobs:
           go-version: stable
       - run: go build -o hostundo .
       - run: sudo scripts/integration-test.sh ./hostundo
+
+  # The same test on Fedora (rpm and dnf), in a container with systemd as PID 1 and Docker.
+  integration-fedora:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: CGO_ENABLED=0 go build -o hostundo .
+      - run: scripts/fedora/run-integration.sh ./hostundo
