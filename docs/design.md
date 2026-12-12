@@ -77,20 +77,43 @@ What hostundo guarantees:
 7. **Nothing runs without being shown first.** `restore` is a dry run unless `-apply` is given, then
    asks for confirmation unless `-yes` is given. Manual steps are never run.
 
-`snap`, `list` and `diff` write only inside the store and print no secrets, so they are safe to allow
-an agent to run with `sudo` (see the README for a `sudoers` line). `restore -apply` is for humans.
+`snap`, `list`, `diff` and `guard` write only inside the store and print no secrets, so they are safe
+to allow an agent to run with `sudo` (see the README for a `sudoers` line). `restore -apply` and
+`prune` are for humans.
 
 Two consequences of letting an agent run `snap`:
 
 - An agent that snapshots *after* breaking something makes the broken state the newest snapshot.
-  hostundo never deletes or overwrites a snapshot, so the good one is still there: pick it by name
-  from `hostundo list` and pass it to `diff` and `restore`.
+  hostundo never overwrites a snapshot and only `prune` (not allowed to the agent) deletes one, so
+  the good one is still there: pick it by name from `hostundo list` and pass it to `diff` and
+  `restore`.
 - Each snapshot takes disk space (about 1 MB plus any changed file content), so an agent could fill
   the disk by calling it in a loop. Allow it in `sudoers` only if you accept that.
+
+## Recovering from a failed recovery
+
+- **Checkpoint first.** `restore -apply` saves the current state as an `auto-before-restore`
+  snapshot before it changes anything, and changes nothing if that save fails. Restoring to that
+  snapshot undoes the restore. These checkpoints never count as "the newest snapshot" and never
+  push one you took out of `prune -keep N`.
+- **Plans are recomputed, so restores are idempotent.** A plan is always built from the live state
+  against the snapshot. If a restore stops half way (Ctrl-C, a crash, a failed step, `-safe-only`),
+  running it again plans only what still differs; once nothing differs the plan is empty.
+- **One writer at a time.** `snap`, `restore -apply` and `prune` take an exclusive `flock` on the
+  store and refuse to start if another one holds it, so a restore never runs against a half-written
+  snapshot or a pruned store. `guard` and `diff` only read snapshots, which never change once written.
+- **Nothing is half-saved.** Snapshots and stored files are written to a temporary file and then
+  hard-linked into place, so a crash or a full disk leaves either the whole file or none of it. A
+  snapshot whose file contents could not all be stored is not saved.
+
+`guard` keeps, per snapshot, the SHA-256 fingerprints of the changes it last saw (in the private
+store), and reports only changes that are not among them. Fingerprints are replaced on every run,
+so a change that is undone and made again is reported again.
 
 ## Known limits
 
 - Linux only, and needs root for a full picture.
+- A snapshot is taken section by section over a few seconds, not atomically across subsystems.
 - Data is not versioned: a dropped database or a deleted Docker volume is reported, not recovered.
   Use disk snapshots (LVM, btrfs, ZFS, EBS) for that.
 - Re-creating a container that was not made by Compose copies the common settings (image, env, ports,
