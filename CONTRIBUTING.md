@@ -18,6 +18,20 @@ on a throwaway Linux VM with systemd and Docker (CI runs it on every pull reques
 go build -o hostundo . && sudo scripts/integration-test.sh ./hostundo
 ```
 
+Or, with only Docker (on Linux or macOS), run it in a throwaway container of any distribution in
+[scripts/distro](scripts/distro), with systemd and Docker inside:
+
+```sh
+GOOS=linux CGO_ENABLED=0 go build -o hostundo . && scripts/distro/run-integration.sh debian ./hostundo
+```
+
+## Add a Linux distribution
+
+Add a folder under `scripts/distro` with a `Dockerfile` that installs systemd, Docker, e2fsprogs,
+util-linux, procps, iproute and curl and boots systemd, pin its base image by digest, run it with
+the command above, and add its name to the `matrix` in `.github/workflows/ci.yml`. Copy the
+closest existing one: `debian` (apt), `fedora` or `rocky` (dnf).
+
 ## Add a new kind of state (the best first contribution)
 
 Each collector is one file in `internal/collect` implementing:
