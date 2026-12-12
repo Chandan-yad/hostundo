@@ -102,10 +102,12 @@ func owner(fi fs.FileInfo) (int, bool) {
 }
 
 // writeOnce writes data to final through a private temp file and a hard link, so a reader never
-// sees a half-written file and an existing file is never replaced. With durable set it waits for
-// the disk; blobs skip that (thousands of fsyncs made a snapshot take a minute) and are flushed
-// all at once by Save.
-func (s *Store) writeOnce(final string, data []byte, durable bool) error {
+// sees a half-written file and an existing file is never replaced.
+//
+// It does not fsync. On ext4 any fsync waits for every other dirty file on the disk (a fresh Docker
+// pull made one snapshot take a minute). A snapshot cut short by a crash is caught instead: blobs
+// are checked against their SHA-256 on every read, and a truncated snapshot fails to decode.
+func (s *Store) writeOnce(final string, data []byte) error {
 	f, err := os.CreateTemp(s.TempDir(), "w-*")
 	if err != nil {
 		return err
@@ -115,12 +117,6 @@ func (s *Store) writeOnce(final string, data []byte, durable bool) error {
 	if _, err := f.Write(data); err != nil {
 		f.Close()
 		return err
-	}
-	if durable {
-		if err := f.Sync(); err != nil {
-			f.Close()
-			return err
-		}
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -137,8 +133,7 @@ func (s *Store) Save(snap *Snapshot) error {
 	if err != nil {
 		return err
 	}
-	syscall.Sync() // the blobs this snapshot points to reach the disk before it does
-	if err := s.writeOnce(s.path("snapshots", snap.ID+".json"), data, true); err != nil {
+	if err := s.writeOnce(s.path("snapshots", snap.ID+".json"), data); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("snapshot %s already exists", snap.ID)
 		}
@@ -224,7 +219,10 @@ func (s *Store) Latest() (string, error) {
 func (s *Store) PutBlob(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	h := hex.EncodeToString(sum[:])
-	err := s.writeOnce(s.path("blobs", h), data, false)
+	if _, err := os.Lstat(s.path("blobs", h)); err == nil {
+		return h, nil // already stored by an earlier snapshot (GetBlob re-checks it on read)
+	}
+	err := s.writeOnce(s.path("blobs", h), data)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
