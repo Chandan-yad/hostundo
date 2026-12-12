@@ -3,3 +3,6 @@ contact_links:
   - name: Security problem
     url: https://github.com/Chandan-yad/hostundo/security/advisories/new
     about: Please report it privately here instead of opening a public issue.
+  - name: Question or idea
+    url: https://github.com/Chandan-yad/hostundo/discussions
+    about: Not sure it's a bug, or want to talk an idea through first? Ask in Discussions.

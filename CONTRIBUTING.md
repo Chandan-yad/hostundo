@@ -11,7 +11,8 @@ you. If there's no update for two weeks I may give it to someone else, but just 
 more time.
 
 Want to do something that has no issue yet? Open one and ask first, so you don't spend a weekend on
-something I can't merge.
+something I can't merge. For questions, or an idea you want to talk through, use
+[Discussions](https://github.com/Chandan-yad/hostundo/discussions).
 
 GitHub holds the CI of a first pull request until I approve it, so don't worry if the checks don't
 start right away. Opening a draft pull request early is fine if you want feedback.
