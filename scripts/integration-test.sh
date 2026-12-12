@@ -37,7 +37,8 @@ sync # let the setup's Docker pull and mkfs reach the disk, so this times hostun
 start=$SECONDS
 "$BIN" snap -label before-agent
 echo "snapshot took $((SECONDS - start))s"
-[ $((SECONDS - start)) -le 20 ] || fail "snapshot took longer than 20 seconds"
+# reading a cold /etc on a CI disk takes 5-20s; this only catches a hang or a gross slowdown
+[ $((SECONDS - start)) -le 60 ] || fail "snapshot took longer than 60 seconds"
 
 echo "== break the host (what the agent in openai/codex#59060 did, in miniature)"
 systemctl disable --now hu-demo.service

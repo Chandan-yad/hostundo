@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -232,8 +233,8 @@ func restorePath(p string, it snapshot.Item, env *Env) error {
 		}
 		return fixMeta(p, uid, gid, goMode(mode))
 	case "symlink":
-		tmp := filepath.Join(dir, ".hostundo-"+strconv.Itoa(os.Getpid())+"-link")
-		_ = os.Remove(tmp)
+		// A random name: a predictable one could be planted by a user who can write to this directory.
+		tmp := filepath.Join(dir, ".hostundo-"+rand.Text()+"-link")
 		if err := os.Symlink(it["target"], tmp); err != nil {
 			return err
 		}

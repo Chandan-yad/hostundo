@@ -119,8 +119,9 @@ Or build it (Go 1.24 or newer): `go install github.com/Chandan-yad/hostundo@late
 | `sudo hostundo restore [SNAP]` | Print the undo plan. Changes nothing. |
 | `sudo hostundo restore -apply [-yes] [-safe-only] [SNAP]` | Run the plan after you confirm, then show what still differs. |
 
-The first snapshot keeps a copy of every file under `/etc` (a few MB; about 5 seconds on a CI
-machine). Later snapshots only store files that changed since, so they take about a second.
+The first snapshot reads and keeps a copy of every file under `/etc`: a few MB, and 5 to 20 seconds
+on a cloud VM whose disk cache is cold (almost all of it is reading). Later snapshots store only
+the files that changed and usually take about a second.
 
 Every undo step is marked **safe** (puts back exactly what was recorded), **review** (usually
 right, but can have side effects: read it) or **manual** (hostundo explains, you act). Manual steps
