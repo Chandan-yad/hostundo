@@ -18,6 +18,7 @@ getty@.service               enabled  enabled
 apt-daily.service loaded    inactive dead    Daily apt
 ssh.service       loaded    failed   failed  OpenSSH
 getty@tty1.service loaded   active   running Getty
+systemd-fsck@sdb1.service loaded inactive dead  File System Check
 auditd.service    not-found inactive dead    auditd.service
 ● ufw.service     loaded    active   exited  Firewall
 `

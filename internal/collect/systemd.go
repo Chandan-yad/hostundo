@@ -50,14 +50,17 @@ func parseSystemd(unitFiles, units string) map[string]snapshot.Item {
 			continue
 		}
 		it, known := out[f[0]]
+		state := unitState(f[2])
 		if !known {
-			if f[1] == "not-found" {
-				continue // only referenced by another unit; not on this host
+			// A unit with no unit file of its own (an instance like systemd-fsck@sda1, or a generated
+			// one) that is stopped can be unloaded by systemd at any time, which is not a change.
+			if f[1] == "not-found" || state == "stopped" {
+				continue
 			}
-			it = snapshot.Item{"state": "stopped"}
+			it = snapshot.Item{}
 			out[f[0]] = it
 		}
-		it["state"] = unitState(f[2])
+		it["state"] = state
 	}
 	return out
 }
