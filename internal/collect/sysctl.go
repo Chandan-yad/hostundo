@@ -1,11 +1,9 @@
 package collect
 
 import (
-	"bufio"
 	"context"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/Chandan-yad/hostundo/internal/snapshot"
@@ -30,7 +28,6 @@ var sysctlAllowlist = []string{
 	"net.ipv4.tcp_wmem",
 	"net.ipv6.conf.all.disable_ipv6",
 	"net.ipv6.conf.default.disable_ipv6",
-	"kernel.hostname",
 	"kernel.sysrq",
 	"kernel.core_uses_pid",
 	"kernel.pid_max",
@@ -56,9 +53,7 @@ func (sysctl) Collect(ctx context.Context, env *Env) (map[string]snapshot.Item, 
 			continue // key not available on this kernel — skip
 		}
 		val := strings.TrimSpace(string(data))
-		items[key] = snapshot.Item{
-			Value: val,
-		}
+		items[key] = snapshot.Item{"value": val}
 	}
 
 	if len(items) == 0 {
@@ -70,6 +65,10 @@ func (sysctl) Collect(ctx context.Context, env *Env) (map[string]snapshot.Item, 
 func (sysctl) Restore(changes []snapshot.Change, env *Env) []Step {
 	var steps []Step
 	for _, ch := range changes {
+		value, recorded := ch.Before["value"]
+		if ch.Kind != snapshot.Changed || !recorded {
+			continue
+		}
 		// Only restore keys that are in the allowlist (defense in depth).
 		allowed := false
 		for _, k := range sysctlAllowlist {
@@ -85,15 +84,14 @@ func (sysctl) Restore(changes []snapshot.Change, env *Env) []Step {
 		relPath := strings.ReplaceAll(ch.Key, ".", "/")
 		fullPath := filepath.Join(env.Proc, "sys", relPath)
 		steps = append(steps, Step{
-			Desc:    "sysctl " + ch.Key + " = " + ch.Old,
-			Run: func() error {
-				return os.WriteFile(fullPath, []byte(ch.Old), 0644)
+			Section: "sysctl",
+			Key:     ch.Key,
+			Risk:    Review,
+			Desc:    "sysctl " + ch.Key + " = " + value,
+			Do: func(_ *Env) error {
+				return os.WriteFile(fullPath, []byte(value), 0644)
 			},
 		})
 	}
 	return steps
 }
-
-// ensure imports are used (bufio and sort for potential future expansion)
-var _ = bufio.NewScanner
-var _ = sort.Strings
