@@ -32,7 +32,7 @@ type Collector interface {
 
 // All lists the collectors in restore order: files first (unit files, fstab), then mounts,
 // packages, services, and containers last.
-var All = []Collector{files{}, mounts{}, packages{}, systemd{}, docker{}, dockerVolumes{}, ports{}}
+var All = []Collector{files{}, sysctl{}, mounts{}, packages{}, systemd{}, docker{}, dockerVolumes{}, ports{}}
 
 // FileRoots are the only directories whose files are recorded, and the only places restore will
 // ever write a file.
