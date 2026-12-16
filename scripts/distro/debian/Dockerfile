@@ -5,6 +5,8 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     systemd systemd-sysv docker.io docker-cli e2fsprogs util-linux procps iproute2 curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && systemctl enable docker.service
+ && systemctl enable docker.service \
+ # a container has no console: getty keeps restarting there and then fails at random
+ && systemctl mask getty@tty1.service console-getty.service
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

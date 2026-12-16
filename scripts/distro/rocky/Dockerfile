@@ -6,6 +6,8 @@ RUN dnf -y install dnf-plugins-core \
  && dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo \
  && dnf -y install systemd docker-ce docker-ce-cli containerd.io e2fsprogs util-linux procps-ng iproute \
  && dnf clean all \
- && systemctl enable docker.service
+ && systemctl enable docker.service \
+ # a container has no console: getty keeps restarting there and then fails at random
+ && systemctl mask getty@tty1.service console-getty.service
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/sbin/init"]
