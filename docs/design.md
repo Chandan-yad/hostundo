@@ -40,6 +40,7 @@ file.
 | `files` | `/etc`, `/var/spool/cron` (content kept for files up to 4 MiB) | path | write the saved content back, fix mode and owner |
 | `mounts` | `/proc/self/mountinfo`, real filesystems only | mount point | `mount` / `umount` |
 | `packages` | `dpkg-query` or `rpm` | package | `apt-get` / `dnf` install or remove |
+| `sysctl` | allowlisted keys read from `/proc/sys` | dotted sysctl key | write the recorded value for changed allowlisted keys |
 | `systemd` | `systemctl list-unit-files` and `list-units` | unit | `enable`, `disable`, `mask`, `restart`, `stop` |
 | `docker` | `docker inspect` of every container | container name | `docker start`, `docker compose up`, `docker run` |
 | `docker-volumes` | `docker volume ls` | volume | none: deleted data is reported, never faked |

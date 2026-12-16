@@ -217,6 +217,7 @@ stretched into `restore`. Keep `restore -apply` and `prune` for humans.
 | `files` | everything under `/etc` and `/var/spool/cron`: type, owner, mode, SHA-256, and the content of files up to 4 MiB | write the content back, fix owner and mode, delete new files |
 | `mounts` | real filesystems in `/proc/self/mountinfo` (plus the image file behind loop devices) | `mount` / `umount` |
 | `packages` | `dpkg-query` or `rpm` | `apt-get` / `dnf` install, downgrade or remove |
+| `sysctl` | allowlisted kernel tunables under `/proc/sys` | restore the recorded value of a changed allowlisted key |
 | `systemd` | services, sockets and timers: enabled state and running / failed / stopped | `enable`, `disable`, `mask`, `unmask`, `restart`, `stop` |
 | `docker` | every container's image, state, env, ports, mounts, network, restart policy, user, entrypoint, command, Compose project | `start`, `unpause`, `docker compose up`, or `docker run` |
 | `docker-volumes` | named volumes | none: lost data is reported, never faked |
