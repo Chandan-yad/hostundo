@@ -163,7 +163,10 @@ skipped.
 
 The first snapshot reads and keeps a copy of every file under `/etc`: a few MB, and 5 to 20 seconds
 on a cloud VM whose disk cache is cold (almost all of it is reading). Later snapshots store only
-the files that changed and usually take about a second.
+the files that changed and usually take about a second. To measure a bigger host yourself, run
+[`scripts/bench-snap.sh`](scripts/bench-snap.sh) on a throwaway VM (it builds tens of thousands of
+files in `/etc`, containers and packages, then times `snap` with `/usr/bin/time -v`), or the
+per-collector benchmarks in `internal/collect/bench_test.go` with `go test -bench`.
 
 Every undo step is marked **safe** (puts back exactly what was recorded), **review** (usually
 right, but can have side effects: read it) or **manual** (hostundo explains, you act). Manual steps
