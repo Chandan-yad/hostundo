@@ -140,6 +140,29 @@ func TestFilesRestoreRefusesTamperedContent(t *testing.T) {
 	}
 }
 
+func TestFilesRestoreDirDoesNotChangeAFile(t *testing.T) {
+	env, root := fileEnv(t)
+	p := filepath.Join(root, "app")
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	it := filesSnap(t, env).Sections["files"][p]
+	if it["type"] != "dir" {
+		t.Fatalf("setup: %v", it)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, p, "now a file", 0o600)
+	if err := restorePath(p, it, env); err == nil {
+		t.Fatal("restoring a directory over a file must fail instead of changing the file")
+	}
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the file was changed: %v (%v)", fi.Mode(), err)
+	}
+}
+
 func TestFilesPathsOutsideRootsAreManual(t *testing.T) {
 	env, _ := fileEnv(t)
 	steps := files{}.Restore([]snapshot.Change{{Section: "files", Key: "/root/.ssh/authorized_keys", Kind: snapshot.Removed,

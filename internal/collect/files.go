@@ -234,6 +234,11 @@ func restorePath(p string, it snapshot.Item, env *Env) error {
 		if err := os.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
+		if fi, err := os.Lstat(p); err != nil {
+			return err
+		} else if !fi.IsDir() {
+			return fmt.Errorf("%s is no longer a directory, refusing to change its owner and mode", p)
+		}
 		return fixMeta(p, uid, gid, goMode(mode))
 	case "symlink":
 		// A random name: a predictable one could be planted by a user who can write to this directory.
