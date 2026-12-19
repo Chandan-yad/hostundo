@@ -53,6 +53,38 @@ func (s *Store) path(parts ...string) string {
 // TempDir is a private directory for short-lived files such as container env files.
 func (s *Store) TempDir() string { return s.path("tmp") }
 
+// MinFreeSpace is the least free space, in bytes, a snapshot needs on the store's filesystem.
+// The first snapshot copies every file under /etc (a few MB), so 100 MB leaves generous headroom
+// while still refusing a nearly full disk before any collecting happens.
+const MinFreeSpace = 100 << 20
+
+// FreeSpace returns how many bytes are available to unprivileged users on the store's filesystem.
+func (s *Store) FreeSpace() (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(s.dir, &st); err != nil {
+		return 0, fmt.Errorf("checking free space in %s: %w", s.dir, err)
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+// CheckFreeSpace refuses when the store's filesystem has less than MinFreeSpace free, so a snap
+// fails at once instead of after reading every file under /etc.
+func (s *Store) CheckFreeSpace() error {
+	free, err := s.FreeSpace()
+	if err != nil {
+		return err
+	}
+	return checkFreeSpace(free)
+}
+
+func checkFreeSpace(free uint64) error {
+	if free >= MinFreeSpace {
+		return nil
+	}
+	return fmt.Errorf("only %d MB free in the snapshot store (need at least %d MB): free space, for example with 'sudo hostundo prune -keep N'",
+		free>>20, uint64(MinFreeSpace>>20))
+}
+
 func checkPrivateDir(d string) error {
 	fi, err := os.Lstat(d)
 	if err != nil {

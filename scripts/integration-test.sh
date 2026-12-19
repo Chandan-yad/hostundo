@@ -64,6 +64,7 @@ listed=$("$BIN" list)
 leftovers=$(ls -A "$STORE/tmp")
 umount "$STORE"
 [ "$code" = 2 ] || fail "snapshot on a full disk should fail with exit 2 (got $code)"
+mentions "prune -keep" "$full" || fail "a full disk should be refused at once, pointing at prune: $full"
 mentions "No snapshots yet" "$listed" || fail "a failed snapshot was kept: $listed"
 [ -z "$leftovers" ] || fail "temporary files left after a failed snapshot"
 

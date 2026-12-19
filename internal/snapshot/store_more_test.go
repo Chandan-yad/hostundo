@@ -25,6 +25,32 @@ func saveAt(t *testing.T, s *Store, minute int, label string, files map[string]I
 	return id
 }
 
+func TestCheckFreeSpace(t *testing.T) {
+	for _, free := range []uint64{0, 1, 50 << 20, MinFreeSpace - 1} {
+		err := checkFreeSpace(free)
+		if err == nil {
+			t.Errorf("checkFreeSpace(%d) = nil, want refusal below %d bytes", free, MinFreeSpace)
+			continue
+		}
+		for _, want := range []string{"prune -keep", "100 MB"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("checkFreeSpace(%d) = %q, want it to mention %q", free, err, want)
+			}
+		}
+	}
+	if err := checkFreeSpace(50 << 20); err == nil || !strings.Contains(err.Error(), "50 MB") {
+		t.Fatalf("the refusal should say how much is free, got %v", err)
+	}
+	for _, free := range []uint64{MinFreeSpace, MinFreeSpace + 1, 1 << 30} {
+		if err := checkFreeSpace(free); err != nil {
+			t.Errorf("checkFreeSpace(%d) = %v, want nil at or above the minimum", free, err)
+		}
+	}
+	if _, err := newStore(t).FreeSpace(); err != nil {
+		t.Fatalf("FreeSpace on a real store: %v", err)
+	}
+}
+
 func TestLockIsExclusive(t *testing.T) {
 	s := newStore(t)
 	unlock, err := s.Lock()
