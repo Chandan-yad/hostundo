@@ -42,7 +42,12 @@ jobs:
   # Breaks and restores a real systemd service, Docker container, config file, mount and package.
   integration:
     needs: test
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    name: integration (${{ matrix.os }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,12 +62,13 @@ jobs:
   # To add one, add a folder with a Dockerfile under scripts/distro and its name here.
   integration-distro:
     needs: test
-    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
         distro: [debian, fedora, rocky]
-    name: integration (${{ matrix.distro }})
+    runs-on: ${{ matrix.os }}
+    name: integration (${{ matrix.distro }}, ${{ matrix.os }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
