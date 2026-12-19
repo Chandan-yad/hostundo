@@ -153,6 +153,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 func snap(ctx context.Context, store *snapshot.Store, label string, stdout, stderr io.Writer) int {
+	if err := store.CheckFreeSpace(); err != nil {
+		fmt.Fprintln(stderr, "hostundo:", err)
+		return 2
+	}
 	id, err := snapshot.NewID(time.Now(), label)
 	if err != nil {
 		fmt.Fprintln(stderr, "hostundo:", err)
