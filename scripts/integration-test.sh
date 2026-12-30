@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test on a real Linux host with systemd and Docker: GitHub's Ubuntu runners (apt), and
-# Debian (apt), Fedora and Rocky Linux (dnf) in containers with systemd, see scripts/distro.
+# Debian (apt), Fedora, Rocky Linux and Amazon Linux 2023 (dnf) in containers with systemd,
+# see scripts/distro.
 # It breaks the host the way a careless agent would, then checks that hostundo sees every change,
 # never prints a secret, and puts everything back. It also checks the failure cases a recovery tool
 # must survive: a full disk, a restore that stopped half way, a restore killed with kill -9, the
