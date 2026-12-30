@@ -39,8 +39,8 @@ sees it. The tools that do cover a whole system roll back everything at once:
 ## What it looks like
 
 This is real output from the [end-to-end test](scripts/integration-test.sh), which CI runs on every
-change on a real Ubuntu machine and on Debian 13, Fedora 45 and Rocky Linux 10 (in
-[containers](scripts/distro) with systemd as PID 1), all with systemd and Docker. It sets up a service, a container with a secret in
+change on a real Ubuntu machine and on Amazon Linux 2023, Debian 13, Fedora 45 and Rocky Linux 10
+(in [containers](scripts/distro) with systemd as PID 1), all with systemd and Docker. It sets up a service, a container with a secret in
 its environment, a config file, a mounted disk and a package, breaks all five, and restores them.
 
 ```
@@ -97,8 +97,8 @@ JSON output or in a process list.
 
 ## A recovery tool must not need its own recovery tool
 
-Each of these is checked by CI on every change, on Ubuntu and Debian (apt), and Fedora and
-Rocky Linux (dnf), not just promised:
+Each of these is checked by CI on every change, on Ubuntu and Debian (apt), and Amazon Linux 2023,
+Fedora and Rocky Linux (dnf), not just promised:
 
 | What goes wrong | What hostundo does | Proof |
 |---|---|---|
@@ -118,9 +118,8 @@ Rocky Linux (dnf), not just promised:
 | `systemctl`, `docker`, `/proc` print something unexpected | The parsers never crash | [fuzzed](internal/collect/fuzz_test.go) |
 | A symlink is planted where a file is restored | Restores never follow symlinks or write through a symlinked directory | [unit](internal/collect/files_test.go) |
 
-Not proven yet: Amazon Linux ([#7](https://github.com/Chandan-yad/hostundo/issues/7)); SELinux in
-enforcing mode; the distributions' own kernels (the containers run on Ubuntu's kernel in CI); and
-hosts with many services that depend on each other.
+Not proven yet: SELinux in enforcing mode; the distributions' own kernels (the containers run on
+Ubuntu's kernel in CI); and hosts with many services that depend on each other.
 
 ## Install
 
